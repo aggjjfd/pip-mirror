@@ -69,6 +69,11 @@ packages = [
     "ruff",
     "mypy",
     "hatchling",
+    "editables",          # hatchling<1.21 依赖；uv 若解析到旧版 hatchling 需要
+    "packaging",          # hatchling 依赖
+    "pathspec",           # hatchling 依赖
+    "pluggy",             # hatchling 依赖
+    "trove-classifiers",  # hatchling 依赖
     "pyinstaller",
     "pre-commit",
     "coverage",
