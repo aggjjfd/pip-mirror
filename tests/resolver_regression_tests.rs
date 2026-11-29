@@ -640,3 +640,34 @@ async fn test_package_index_404_yields_empty_versions() {
         .expect("404 should be treated as empty, not an error");
     assert!(versions.is_empty());
 }
+
+/// 版本级元数据 404 应视为"该候选不可用"，而不是中止整次解析。
+/// 对应上游包元数据里出现不存在的包名（如 notifiers 依赖的 requestes）。
+#[tokio::test]
+async fn test_version_metadata_404_marks_candidate_unavailable() {
+    use pip_mirror::resolver::metadata_types::MetadataError;
+
+    let state = FixtureState {
+        package_hits: Arc::new(AtomicUsize::new(0)),
+        version_hits: Arc::new(AtomicUsize::new(0)),
+        // 包索引存在，但版本级接口一律 404
+        package_json: Arc::new(HashMap::from([(
+            "demo-pkg".to_string(),
+            package_response("demo-pkg", &["1.0.0"]),
+        )])),
+        version_json: Arc::new(HashMap::new()),
+    };
+    let base_url = spawn_fixture_server(state).await;
+    let cache = fixture_cache(&base_url);
+
+    let v: pip_mirror::resolver::types::TargetEnv = linux_target();
+    let _ = v;
+    let err = cache
+        .get_requires_python("demo-pkg", &"1.0.0".parse().unwrap())
+        .await
+        .expect_err("version-level 404 should surface as VersionNotFound");
+    assert!(
+        matches!(err, MetadataError::VersionNotFound { .. }),
+        "expected VersionNotFound, got {err:?}"
+    );
+}

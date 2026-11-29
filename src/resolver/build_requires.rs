@@ -304,6 +304,15 @@ async fn handle_planned_sdist(
             );
             Ok(None)
         }
+        // 版本在索引中不存在：跳过该 sdist 的编译依赖探测即可。
+        Err(MetadataError::VersionNotFound { package, version }) => {
+            tracing::debug!(
+                "  {}@{} 在索引中不存在，跳过 build requires 探测",
+                package,
+                version
+            );
+            Ok(None)
+        }
         Err(err) => Err(err.into()),
     }
 }

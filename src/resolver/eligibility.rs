@@ -50,8 +50,17 @@ pub async fn version_matches_target(
         return Ok(false);
     }
 
-    let Some(spec) = ctx.cache.get_requires_python(package, version).await?
-    else {
+    let spec = match ctx.cache.get_requires_python(package, version).await {
+        Ok(spec) => spec,
+        // 版本不存在于索引：该候选不可用，交由求解器回溯其它版本。
+        Err(super::metadata_types::MetadataError::VersionNotFound {
+            ..
+        }) => {
+            return Ok(false);
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let Some(spec) = spec else {
         return Ok(true);
     };
     requires_python_matches_target(package, version, &spec, ctx)

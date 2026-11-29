@@ -217,11 +217,19 @@ impl MetadataCache {
         let ver_str = ver.to_string();
         let url = self.primary.version_json_url(pkg, &ver_str);
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
-        let json = self
-            .http
-            .get_json(&url)
-            .await
-            .map_err(|e| map_http_err(e, pkg, Some(&ver_str)))?;
+        let json = match self.http.get_json(&url).await {
+            Ok(json) => json,
+            // 版本在索引中不存在：视为该候选不可用，让调用方跳过而非中止。
+            Err(HttpError::Http { status: 404, .. }) => {
+                return Err(MetadataError::VersionNotFound {
+                    package: pkg.to_string(),
+                    version: ver_str,
+                });
+            }
+            Err(e) => {
+                return Err(map_http_err(e, pkg, Some(&ver_str)));
+            }
+        };
 
         let info =
             json.get("info")
@@ -278,11 +286,19 @@ impl MetadataCache {
         let ver_str = ver.to_string();
         let url = self.primary.version_json_url(pkg, &ver_str);
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
-        let json = self
-            .http
-            .get_json(&url)
-            .await
-            .map_err(|e| map_http_err(e, pkg, Some(&ver_str)))?;
+        let json = match self.http.get_json(&url).await {
+            Ok(json) => json,
+            // 版本在索引中不存在：视为该候选不可用，让调用方跳过而非中止。
+            Err(HttpError::Http { status: 404, .. }) => {
+                return Err(MetadataError::VersionNotFound {
+                    package: pkg.to_string(),
+                    version: ver_str,
+                });
+            }
+            Err(e) => {
+                return Err(map_http_err(e, pkg, Some(&ver_str)));
+            }
+        };
         super::build_requires::probe_build_requires_from_version_json(
             &self.http, &json,
         )

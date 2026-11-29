@@ -40,6 +40,12 @@ pub enum MetadataError {
         version: String,
         detail: String,
     },
+    /// 该包版本在索引中不存在（404）。等价于 uv 的 `VersionsResponse::NotFound`：
+    /// 调用方应把该候选视为不可用并继续，而不是中止整次解析。
+    VersionNotFound {
+        package: String,
+        version: String,
+    },
 }
 
 fn fmt_http_err(
@@ -99,6 +105,9 @@ impl std::fmt::Display for MetadataError {
                 "解析 {}@{} 的源码包编译依赖失败: {}",
                 package, version, detail
             ),
+            MetadataError::VersionNotFound { package, version } => {
+                write!(f, "{}@{} 在索引中不存在（404）", package, version)
+            }
         }
     }
 }
