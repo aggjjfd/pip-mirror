@@ -51,6 +51,35 @@ server_port = 8080
 
 说明：当前解释器镜像以 CPython 3.8-3.12 为主，默认不覆盖 3.13/3.14。`include_source = true` 时仅在无可用 wheel 且判定为纯 Python 回退条件满足时才会保留源码包；否则 warning 后跳过。
 
+`packages` 条目按 PEP 508 语法解析，支持 extras、版本约束与环境标记（marker）：
+
+```toml
+packages = [
+    "numpy",                                      # 包名
+    "markitdown[pptx,docx]",                      # extras
+    "numpy>=1.20,<2.0",                           # 版本约束
+    "pywin32; sys_platform == 'win32'",           # 仅 Windows 目标同步
+    "numpy[all]; platform_machine == 'aarch64'",  # 仅 aarch64 目标同步
+]
+```
+
+marker 会针对每个 `targets` 中的目标环境求值：只有求值为真的目标才会为该包解析依赖与下载 wheel。同名包可以写多条不同 marker 的条目；但同一 marker 下重复给出不同的版本约束会报错。
+
+## 0.1 目标环境（targets）
+
+`targets` 决定为哪些 Python 版本、操作系统与架构同步 wheel。不配置时使用内置默认组合（Linux/Windows × CPython 3.8-3.12 × x86_64/aarch64）。
+
+```toml
+targets = [
+    { python = "3.12", os = "linux", arch = "aarch64" },
+    { python = "3.12", os = "windows", arch = "x64" },
+]
+```
+
+- `os`：`linux` | `windows`
+- `arch`：`x64` | `x86` | `aarch64`（`x86` 仅 Windows Python 3.8 支持）
+- `linux_max_glibc` 只影响 Linux 目标：超过上限的 manylinux wheel 不会被选中。
+
 也支持直接指定 whl URL（会读取其 METADATA 并参与依赖解析，等价于把它声明为顶层包）：
 
 ```toml
@@ -156,4 +185,21 @@ pip install requests
 ./target/x86_64-unknown-linux-musl/release/pip-mirror serve -c pip-mirror.toml
 
 ./target/x86_64-unknown-linux-musl/release/pip-mirror access-log -n 30
+```
+
+## 8. CPU 占用控制
+
+解析与下载的并发由配置项和线程数共同决定：
+
+| 配置项 | 作用 |
+|---|---|
+| `resolve_workers` | 同时进行的依赖求解任务数 |
+| `metadata_workers` | 同时进行的元数据 HTTP 请求数 |
+| `download_workers` | 同时进行的文件下载数 |
+
+工作线程数用 `-t/--threads` 或环境变量 `PIP_MIRROR_THREADS` 指定；两者都没给时取
+`min(CPU 核心数, 4)`。要让机器更空闲，就把两者一起调小：
+
+```bash
+./target/x86_64-unknown-linux-musl/release/pip-mirror -t 2 sync -c pip-mirror.toml
 ```

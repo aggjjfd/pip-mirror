@@ -13,8 +13,11 @@ const UV_METADATA_URL: &str = "https://raw.githubusercontent.com/astral-sh/uv/ma
 const TARGET_MINORS: &[u32] = &[8, 9, 10, 11, 12];
 
 /// Allowed (os, arch_family, libc) triplets for python-build-standalone.
-const PLATFORM_TRIPLETS: &[(&str, &str, &str)] =
-    &[("windows", "x86_64", "none"), ("linux", "x86_64", "gnu")];
+const PLATFORM_TRIPLETS: &[(&str, &str, &str)] = &[
+    ("windows", "x86_64", "none"),
+    ("linux", "x86_64", "gnu"),
+    ("linux", "aarch64", "gnu"),
+];
 
 /// Accepted x86_64 micro-architecture variants.
 /// v1 = SSE2 baseline (all x86_64 CPUs).

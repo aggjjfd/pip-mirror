@@ -34,3 +34,53 @@ fn test_python_build_entry_builder() {
     assert_eq!(x.url, "");
     assert_eq!(x.sha256, None);
 }
+
+fn build_entry_json(
+    os: &str,
+    family: &str,
+    variant: &str,
+    libc: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "major": 3,
+        "minor": 12,
+        "os": os,
+        "libc": libc,
+        "arch": { "family": family, "variant": variant },
+        "url": "https://example.com/cpython-3.12-install_only_stripped.tar.gz",
+    })
+}
+
+#[test]
+fn test_platform_match_accepts_linux_aarch64() {
+    let entry = build_entry_json("linux", "aarch64", "", "gnu");
+    assert!(platform_match(&entry));
+    assert!(is_target_entry("cpython-3.12-linux-aarch64-gnu", &entry));
+}
+
+#[test]
+fn test_platform_match_accepts_existing_targets() {
+    assert!(platform_match(&build_entry_json(
+        "linux", "x86_64", "", "gnu"
+    )));
+    assert!(platform_match(&build_entry_json(
+        "windows", "x86_64", "", "none"
+    )));
+}
+
+#[test]
+fn test_platform_match_rejects_out_of_scope_targets() {
+    // musl 与未纳入范围的其他架构仍应被排除
+    assert!(!platform_match(&build_entry_json(
+        "linux", "aarch64", "", "musl"
+    )));
+    assert!(!platform_match(&build_entry_json(
+        "linux", "s390x", "", "gnu"
+    )));
+    assert!(!platform_match(&build_entry_json(
+        "darwin", "aarch64", "", "none"
+    )));
+    assert!(!platform_match(&build_entry_json(
+        "windows", "aarch64", "", "none"
+    )));
+}

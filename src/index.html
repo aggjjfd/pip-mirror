@@ -375,13 +375,44 @@ pip config set global.trusted-host <!--HOST_ONLY--></code><button class="copy-bt
     document.querySelectorAll('.copy-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const code = btn.previousElementSibling.textContent;
-        navigator.clipboard.writeText(code).then(() => {
+        copyText(code).then(ok => {
+          if (!ok) return;
           btn.classList.add('copied');
           btn.innerHTML = checkSvg;
           setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = copySvg; }, 1500);
         });
       });
     });
+
+    // 内网通常走 HTTP，非安全上下文下 navigator.clipboard 不可用（为 undefined），
+    // 因此需要回退到 textarea + execCommand。
+    function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text)
+          .then(() => true)
+          .catch(() => fallbackCopy(text));
+      }
+      return Promise.resolve(fallbackCopy(text));
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (e) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      return ok;
+    }
 
     const grid = document.getElementById('pkgGrid');
     const countEl = document.getElementById('pkgCount');

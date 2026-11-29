@@ -11,6 +11,10 @@ struct Cli {
 
     #[arg(short, long, global = true)]
     verbose: bool,
+
+    /// 工作线程数（默认取 PIP_MIRROR_THREADS，否则 min(CPU 核心数, 4)）
+    #[arg(short = 't', long, global = true)]
+    threads: Option<usize>,
 }
 
 #[derive(Subcommand)]
@@ -173,12 +177,35 @@ async fn try_init(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// 解析工作线程数：CLI 参数 > `PIP_MIRROR_THREADS` 环境变量 > 默认值。
+///
+/// 默认取 `min(CPU 核心数, 4)`，避免在同步时把机器压满。
+fn resolve_threads(cli_threads: Option<usize>) -> usize {
+    if let Some(n) = cli_threads.filter(|n| *n > 0) {
+        return n;
+    }
+    if let Ok(raw) = std::env::var("PIP_MIRROR_THREADS")
+        && let Ok(n) = raw.trim().parse::<usize>()
+        && n > 0
+    {
+        return n;
+    }
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    cpus.min(4)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     pip_mirror::logging::init(cli.verbose);
     let verbose = cli.verbose;
-    try_sync(cli.command, verbose).await
+    let threads = resolve_threads(cli.threads);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(threads)
+        .enable_all()
+        .build()?;
+    runtime.block_on(try_sync(cli.command, verbose))
 }
 
 // ── command implementations ──
