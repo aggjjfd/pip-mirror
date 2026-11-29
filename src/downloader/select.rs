@@ -8,7 +8,7 @@ fn filter_stable_versions(files: &[RemoteFile]) -> Vec<RemoteFile> {
         .iter()
         .filter(|f| {
             f.version
-                .parse::<pep440_rs::Version>()
+                .parse::<uv_pep440::Version>()
                 .map(|v| !v.any_prerelease())
                 .unwrap_or(true)
         })
@@ -32,11 +32,11 @@ fn filter_stable_versions(files: &[RemoteFile]) -> Vec<RemoteFile> {
 
 fn group_by_version(
     files: Vec<RemoteFile>,
-) -> BTreeMap<pep440_rs::Version, Vec<RemoteFile>> {
-    let mut by_ver: BTreeMap<pep440_rs::Version, Vec<RemoteFile>> =
+) -> BTreeMap<uv_pep440::Version, Vec<RemoteFile>> {
+    let mut by_ver: BTreeMap<uv_pep440::Version, Vec<RemoteFile>> =
         BTreeMap::new();
     for fi in files {
-        if let Ok(v) = fi.version.parse::<pep440_rs::Version>() {
+        if let Ok(v) = fi.version.parse::<uv_pep440::Version>() {
             by_ver.entry(v).or_default().push(fi);
         }
     }

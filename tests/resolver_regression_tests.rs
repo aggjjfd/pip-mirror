@@ -12,7 +12,6 @@ use axum::{
 };
 use dashmap::DashMap;
 use futures::future::join_all;
-use pep440_rs::Version;
 use pip_mirror::downloader::Downloadable;
 use pip_mirror::filters::ResolvedFile;
 use pip_mirror::filters::version_is_installable_for_target;
@@ -24,6 +23,7 @@ use pip_mirror::resolver::plan::{PlanParams, build_dependency_plan};
 use pip_mirror::resolver::solve::solve_one_target;
 use pip_mirror::resolver::types::TargetEnv;
 use serde_json::{Value, json};
+use uv_pep440::Version;
 
 fn test_client() -> HttpClient {
     HttpClient::builder().build().unwrap()
@@ -196,8 +196,10 @@ async fn spawn_fixture_server(state: FixtureState) -> String {
 }
 
 fn release_file(package: &str, version: &str) -> Value {
+    // PEP 427：wheel 文件名内的 `-` 必须转义为 `_`。
+    let dist = package.replace('-', "_");
     json!({
-        "filename": format!("{package}-{version}-py3-none-any.whl"),
+        "filename": format!("{dist}-{version}-py3-none-any.whl"),
         "url": format!("https://example.com/{package}/{version}.whl"),
         "digests": { "sha256": "abc" },
         "size": 1,
@@ -555,4 +557,78 @@ async fn test_metadata_cache_json_error_does_not_leak_credentials() {
         !msg.contains("token"),
         "error may contain sensitive query: {msg}"
     );
+}
+
+/// 依赖里引用了索引中不存在的包时，应视为"该版本不可用"并回溯到其它版本，
+/// 而不是让整次解析失败（与 uv 的 `VersionsResponse::NotFound` 语义一致）。
+#[tokio::test]
+async fn test_missing_dependency_package_falls_back_to_other_version() {
+    let state = FixtureState {
+        package_hits: Arc::new(AtomicUsize::new(0)),
+        version_hits: Arc::new(AtomicUsize::new(0)),
+        package_json: Arc::new(HashMap::from([(
+            "demo-root".to_string(),
+            package_response("demo-root", &["2.0.0", "1.0.0"]),
+        )])),
+        version_json: Arc::new(HashMap::from([
+            // 新版本依赖一个不存在的包名（模拟上游拼写错误）
+            (
+                ("demo-root".to_string(), "2.0.0".to_string()),
+                version_response(&["definitely-missing-pkg-xyz"]),
+            ),
+            // 旧版本没有该依赖，应被回溯选中
+            (
+                ("demo-root".to_string(), "1.0.0".to_string()),
+                version_response(&[]),
+            ),
+        ])),
+    };
+    let base_url = spawn_fixture_server(state).await;
+    let base_urls = vec![base_url];
+    let top_packages = vec!["demo-root".to_string()];
+    let params = PlanParams {
+        top_packages: &top_packages,
+        pypi_urls: &base_urls,
+        top_versions_per_package: 2,
+        adjacent_versions_per_side: 0,
+        allow_prerelease: false,
+        include_source: false,
+        linux_max_glibc: "2.39",
+        resolve_workers: 2,
+        metadata_workers: 4,
+        targets: vec![linux_target()],
+        version_specs: &std::collections::HashMap::new(),
+    };
+
+    let plan = build_dependency_plan(&params, &test_client(), None)
+        .await
+        .expect("missing package in metadata must not abort resolution");
+
+    assert!(
+        plan.solved_versions.contains_key("demo-root"),
+        "demo-root should still be resolved"
+    );
+    assert!(
+        !plan.planned_files.is_empty(),
+        "should fall back to a resolvable version"
+    );
+}
+
+/// 直接验证：包索引 404 返回空版本列表，而不是错误。
+#[tokio::test]
+async fn test_package_index_404_yields_empty_versions() {
+    let state = FixtureState {
+        package_hits: Arc::new(AtomicUsize::new(0)),
+        version_hits: Arc::new(AtomicUsize::new(0)),
+        package_json: Arc::new(HashMap::new()),
+        version_json: Arc::new(HashMap::new()),
+    };
+    let base_url = spawn_fixture_server(state).await;
+    let cache = fixture_cache(&base_url);
+
+    let versions = cache
+        .get_all_versions("not-on-this-index")
+        .await
+        .expect("404 should be treated as empty, not an error");
+    assert!(versions.is_empty());
 }

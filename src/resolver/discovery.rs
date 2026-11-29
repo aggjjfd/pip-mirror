@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use futures::{StreamExt, stream};
-use pep440_rs::Version;
 use pubgrub::Range;
+use uv_pep440::Version;
 
 use super::eligibility::{SolveContext, candidate_versions_for_package};
 use super::error::ResolveError;

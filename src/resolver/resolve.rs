@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::progress::{ProgressHandle, SyncEvent};
 use dashmap::DashMap;
 use futures::{StreamExt, stream};
-use pep440_rs::Version;
+use uv_pep440::Version;
 
 use super::eligibility::SolveContext;
 pub use super::error::ResolveError;
@@ -110,6 +110,7 @@ fn push_jobs_for_version(
 pub(crate) fn build_solve_jobs(
     top_versions: &HashMap<String, Vec<Version>>,
     pkg_extras: &HashMap<String, HashSet<String>>,
+    pkg_targets: &HashMap<String, HashSet<usize>>,
     targets: &[TargetEnv],
 ) -> Vec<SolveJob> {
     let targets_arc: Vec<Arc<TargetEnv>> =
@@ -120,13 +121,22 @@ pub(crate) fn build_solve_jobs(
     let mut jobs = Vec::new();
     for (pkg, versions) in packages {
         let extras = Arc::new(pkg_extras.get(pkg).cloned().unwrap_or_default());
+        let applicable = pkg_targets.get(pkg);
+        let selected_targets: Vec<Arc<TargetEnv>> = targets_arc
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                applicable.is_none_or(|set| set.contains(index))
+            })
+            .map(|(_, target)| Arc::clone(target))
+            .collect();
         for version in versions {
             push_jobs_for_version(
                 &mut jobs,
                 pkg,
                 version,
                 &extras,
-                &targets_arc,
+                &selected_targets,
             );
         }
     }

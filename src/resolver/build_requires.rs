@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 
 use futures::{StreamExt, stream};
-use pep440_rs::Version;
+use uv_pep440::Version;
 
 use crate::downloader::DownloadableItem;
 use crate::http::HttpClient;

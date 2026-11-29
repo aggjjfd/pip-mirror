@@ -35,6 +35,9 @@ pub fn rewrite_relative_urls(data: &mut serde_json::Value, base: &str) {
     }
 }
 
+// Response 体积较大是 axum 的类型决定的；Box 化会波及整条调用链，
+// 这里保留直接返回，属于该 lint 的已知例外。
+#[allow(clippy::result_large_err)]
 async fn build_python_builds_body(
     state: &AppState,
     host: &str,
@@ -121,6 +124,7 @@ pub async fn serve_python_builds_index(
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn file_size(file: &tokio::fs::File) -> Result<u64, Response> {
     match file.metadata().await {
         Ok(m) => Ok(m.len()),

@@ -3,7 +3,7 @@ mod file;
 mod local;
 mod select;
 
-use crate::filters::{is_accepted_wheel, platform_to_target};
+use crate::filters::is_accepted_wheel;
 use crate::hex_digest;
 use crate::http::HttpClient;
 use dashmap::DashMap;
@@ -32,16 +32,14 @@ pub use batch::{BatchDownloader, DownloadPolicy};
 pub use select::{collect_version_files, select_latest_versions};
 
 /// Check if a version has a wheel covering the given target platform.
+///
+/// `target` 接受 `linux_x86_64` / `linux_aarch64` / `win_amd64` / `win32` 这类
+/// 目标标识，按 wheel 的平台标签族与架构匹配，不受 glibc 上限影响。
 pub fn version_has_target(files: &[FileInfo], target: &str) -> bool {
     files.iter().any(|fi| {
         fi.filename.ends_with(".whl")
             && is_accepted_wheel(&fi.filename)
-            && crate::filters::parse_wheel_platform(&fi.filename).is_some_and(
-                |tags| {
-                    tags.iter()
-                        .any(|sub| platform_to_target(sub).contains(target))
-                },
-            )
+            && crate::filters::wheel_matches_target_id(&fi.filename, target)
     })
 }
 
@@ -60,7 +58,7 @@ pub fn backfill_one_target(
         }
         let result = collect_version_files(files.value());
         let is_pre = ver
-            .parse::<pep440_rs::Version>()
+            .parse::<uv_pep440::Version>()
             .map(|v| v.any_prerelease())
             .unwrap_or(false);
         return Some((result, is_pre));

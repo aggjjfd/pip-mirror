@@ -1,6 +1,8 @@
 use std::collections::HashSet;
+use std::str::FromStr;
 
-use pep508_rs::{MarkerTree, VerbatimUrl};
+use uv_normalize::ExtraName;
+use uv_pep508::MarkerTree;
 
 use super::types::TargetEnv;
 use crate::wheel_metadata::safe_requires_dist_summary;
@@ -43,7 +45,7 @@ impl std::fmt::Display for MarkerError {
 impl std::error::Error for MarkerError {}
 
 /// Check whether a marker expression uses any unsupported keys.
-fn marker_uses_unsupported_keys(marker: &pep508_rs::MarkerTree) -> bool {
+fn marker_uses_unsupported_keys(marker: &uv_pep508::MarkerTree) -> bool {
     if let Some(s) = marker.try_to_string() {
         let lower = s.to_lowercase();
         lower.contains("platform_release") || lower.contains("platform_version")
@@ -159,12 +161,12 @@ fn parse_marker(marker: Option<&str>) -> Result<MarkerTree, MarkerError> {
     else {
         return Ok(MarkerTree::TRUE);
     };
-    MarkerTree::parse_str::<VerbatimUrl>(marker)
+    MarkerTree::from_str(marker)
         .map_err(|error| MarkerError::ParseError(error.message.to_string()))
 }
 
 fn evaluate_marker(
-    marker: &pep508_rs::MarkerTree,
+    marker: &uv_pep508::MarkerTree,
     target_env: &TargetEnv,
     active_extras: &HashSet<String>,
 ) -> Result<bool, MarkerError> {
@@ -176,7 +178,7 @@ fn evaluate_marker(
     let marker_env = target_env
         .to_marker_env()
         .map_err(|e| MarkerError::MarkerEnvError(e.to_string()))?;
-    let extra_set: Vec<pep508_rs::ExtraName> = active_extras
+    let extra_set: Vec<ExtraName> = active_extras
         .iter()
         .filter_map(|e| e.parse().ok())
         .collect();

@@ -167,8 +167,10 @@ fn metadata_package_response(package: &str) -> Value {
 }
 
 fn metadata_release_file(package: &str, version: &str) -> Value {
+    // PEP 427：wheel 文件名内的 `-` 必须转义为 `_`。
+    let dist = package.replace('-', "_");
     json!({
-        "filename": format!("{package}-{version}-py3-none-any.whl"),
+        "filename": format!("{dist}-{version}-py3-none-any.whl"),
         "url": format!("https://example.com/{package}/{version}.whl"),
         "digests": { "sha256": "abc" },
         "size": 1,

@@ -84,14 +84,14 @@ repository_dir = "./packages"
 }
 
 #[test]
-fn test_config_rejects_space_in_version_spec() {
+fn test_config_accepts_space_in_version_spec() {
+    // PEP 508 允许操作符两侧带空格。
     let toml = r#"
 packages = ["numpy == 2.5.0"]
 repository_dir = "./packages"
 "#;
     let cfg: Config = toml::from_str(toml).expect("should parse");
-    let err = cfg.validate().expect_err("should fail");
-    assert!(err.contains("空格"));
+    cfg.validate().expect("should accept PEP 508 spacing");
 }
 
 #[test]
@@ -103,6 +103,35 @@ repository_dir = "./packages"
     let cfg: Config = toml::from_str(toml).expect("should parse");
     let err = cfg.validate().expect_err("should fail");
     assert!(err.contains("重复") || err.contains("duplicate"));
+}
+
+#[test]
+fn test_config_accepts_distinct_marker_for_same_package() {
+    let toml = r#"
+packages = [
+    "pywin32; sys_platform == 'win32'",
+    "pywin32; sys_platform == 'linux'",
+]
+repository_dir = "./packages"
+"#;
+    let cfg: Config = toml::from_str(toml).expect("should parse");
+    assert!(
+        cfg.validate().is_ok(),
+        "different markers for the same package should be allowed"
+    );
+}
+
+#[test]
+fn test_config_accepts_marker_syntax() {
+    let toml = r#"
+packages = [
+    "numpy; platform_machine == 'aarch64'",
+    "markitdown[pptx,docx]; python_version >= '3.10'",
+]
+repository_dir = "./packages"
+"#;
+    let cfg: Config = toml::from_str(toml).expect("should parse");
+    assert!(cfg.validate().is_ok());
 }
 
 #[test]

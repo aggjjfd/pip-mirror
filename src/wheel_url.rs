@@ -99,7 +99,7 @@ fn try_build_tag_form(parts: &[&str]) -> Option<(String, String, String)> {
     let version_idx = parts.len() - 5;
     let version_candidate = parts[version_idx];
     if !is_valid_build_tag(build_part)
-        || pep440_rs::Version::from_str(version_candidate).is_err()
+        || uv_pep440::Version::from_str(version_candidate).is_err()
     {
         return None;
     }
@@ -119,7 +119,7 @@ fn try_no_build_tag_form(parts: &[&str]) -> Option<(String, String, String)> {
     }
     let version_idx = parts.len() - 4;
     let version_candidate = parts[version_idx];
-    if pep440_rs::Version::from_str(version_candidate).is_err() {
+    if uv_pep440::Version::from_str(version_candidate).is_err() {
         return None;
     }
     let package_name_raw = parts[..version_idx].join("-");

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pep440_rs::Version;
+use uv_pep440::Version;
 
 use super::super::solve::SolveResult;
 use super::super::solve_cache::{SolveCacheKey, SolveResultCache};

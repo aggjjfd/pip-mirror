@@ -16,6 +16,10 @@ const ACCEPTED_WHEELS: &[&str] = &[
     "foo-1.0-py3-none-manylinux_2_28_x86_64.whl",
     "foo-1.0-py3-none-manylinux_2_39_x86_64.whl",
     "foo-1.0-py3-none-linux_x86_64.whl",
+    // aarch64（glibc Linux）
+    "foo-1.0-py3-none-manylinux_2_28_aarch64.whl",
+    "foo-1.0-py3-none-manylinux2014_aarch64.whl",
+    "foo-1.0-py3-none-linux_aarch64.whl",
     // Windows
     "foo-1.0-py3-none-win_amd64.whl",
     "foo-1.0-py3-none-win32.whl",
@@ -33,24 +37,13 @@ const ACCEPTED_WHEELS: &[&str] = &[
 const REJECTED_WHEELS: &[&str] = &[
     // musl
     "foo-1.0-py3-none-musllinux_1_2_x86_64.whl",
+    "foo-1.0-py3-none-musllinux_1_2_aarch64.whl",
     // macOS
     "foo-1.0-py3-none-macosx_10_9_x86_64.whl",
     "foo-1.0-py3-none-macosx_10_9_universal2.whl",
-    // ARM
-    "foo-1.0-py3-none-manylinux_2_28_aarch64.whl",
     "foo-1.0-py3-none-macosx_11_0_arm64.whl",
-    "foo-1.0-py3-none-linux_armv7l.whl",
-    "foo-1.0-py3-none-win_arm64.whl",
-    // 其他架构
-    "foo-1.0-py3-none-manylinux_2_28_s390x.whl",
-    "foo-1.0-py3-none-manylinux_2_28_ppc64le.whl",
-    "foo-1.0-py3-none-manylinux_2_28_riscv64.whl",
+    // wasm / emscripten
     "foo-1.0-py3-none-wasm32.whl",
-    // 复合 tag 含拒绝子串
-    "foo-1.0-py3-none-musllinux_1_2_x86_64.manylinux_2_28_x86_64.whl",
-    // i686 不在接受列表
-    "foo-1.0-py3-none-manylinux1_i686.whl",
-    "foo-1.0-py3-none-manylinux2014_i686.whl",
 ];
 
 const INVALID_FILENAMES: &[&str] = &[
@@ -137,6 +130,10 @@ fn linux_target(py: &str) -> TargetEnv {
     TargetEnv::test_env("linux", "x86_64", py)
 }
 
+fn linux_aarch64_target(py: &str) -> TargetEnv {
+    TargetEnv::test_env("linux", "aarch64", py)
+}
+
 fn file_info(filename: &str) -> ResolvedFile {
     ResolvedFile {
         filename: filename.to_string(),
@@ -147,6 +144,57 @@ fn file_info(filename: &str) -> ResolvedFile {
         version: "24.0.0".to_string(),
         yanked: None,
     }
+}
+
+#[test]
+fn test_wheel_installability_for_aarch64_target() {
+    let aarch64 = linux_aarch64_target("3.12");
+    // aarch64 wheel 对 aarch64 目标可安装
+    assert!(filters::wheel_is_installable_for_target(
+        "numpy-2.1.0-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+        &aarch64,
+        "2.39",
+    ));
+    // 纯 Python wheel 对任意架构可安装
+    assert!(filters::wheel_is_installable_for_target(
+        "requests-2.32.0-py3-none-any.whl",
+        &aarch64,
+        "2.39",
+    ));
+    // x86_64 wheel 不能装到 aarch64
+    assert!(!filters::wheel_is_installable_for_target(
+        "numpy-2.1.0-cp312-cp312-manylinux_2_17_x86_64.whl",
+        &aarch64,
+        "2.39",
+    ));
+    // aarch64 wheel 不能装到 x86_64
+    assert!(!filters::wheel_is_installable_for_target(
+        "numpy-2.1.0-cp312-cp312-manylinux_2_17_aarch64.whl",
+        &linux_target("3.12"),
+        "2.39",
+    ));
+    // musllinux aarch64 不匹配 glibc manylinux 目标
+    assert!(!filters::wheel_is_installable_for_target(
+        "numpy-2.1.0-cp312-cp312-musllinux_1_2_aarch64.whl",
+        &aarch64,
+        "2.39",
+    ));
+}
+
+#[test]
+fn test_aarch64_wheel_respects_glibc_upper_bound() {
+    let aarch64 = linux_aarch64_target("3.12");
+    // manylinux_2_28 需要 glibc >= 2.28
+    assert!(!filters::wheel_is_installable_for_target(
+        "torch-2.0.0-cp312-cp312-manylinux_2_28_aarch64.whl",
+        &aarch64,
+        "2.17",
+    ));
+    assert!(filters::wheel_is_installable_for_target(
+        "torch-2.0.0-cp312-cp312-manylinux_2_28_aarch64.whl",
+        &aarch64,
+        "2.39",
+    ));
 }
 
 #[test]

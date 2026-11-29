@@ -106,7 +106,7 @@ fn add_url_wheel_to_plan(
     let item = crate::sync::url_wheel::explicit_wheel_from_spec(spec)?;
     let package_name = item.package_name().to_string();
     let version =
-        item.version().parse::<pep440_rs::Version>().map_err(|_| {
+        item.version().parse::<uv_pep440::Version>().map_err(|_| {
             ResolveError::Config(format!(
                 "无法解析 whl 版本: {}",
                 item.version()

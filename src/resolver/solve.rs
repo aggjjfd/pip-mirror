@@ -1,10 +1,10 @@
-use pep440_rs::Version;
 use pubgrub::{
     DefaultStringReporter, OfflineDependencyProvider, PubGrubError, Range,
     Reporter as _, SelectedDependencies,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use type_state_builder::TypeStateBuilder;
+use uv_pep440::Version;
 
 use super::discovery::DiscoveryEngine;
 use super::eligibility::{ParsedDepsCacheKey, SolveContext};

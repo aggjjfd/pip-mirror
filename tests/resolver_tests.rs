@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
-use pep440_rs::Version;
 use pip_mirror::filters::{ParsedPackageRef, parse_package_ref};
 use pip_mirror::resolver::pubgrub;
 use pip_mirror::resolver::types::TargetEnv;
+use uv_pep440::Version;
 
 fn no_extras() -> HashSet<String> {
     HashSet::new()
@@ -24,6 +24,7 @@ fn test_parse_package_ref_bare_name() {
             name: "numpy".to_string(),
             extras: HashSet::new(),
             version_spec: None,
+            marker: None,
         }
     );
 }
@@ -37,6 +38,7 @@ fn test_parse_package_ref_extras_only() {
             name: "markitdown".to_string(),
             extras: HashSet::from(["pptx".to_string(), "docx".to_string(),]),
             version_spec: None,
+            marker: None,
         }
     );
 }
@@ -50,6 +52,7 @@ fn test_parse_package_ref_version_only() {
             name: "numpy".to_string(),
             extras: HashSet::new(),
             version_spec: Some("==2.5.0".to_string()),
+            marker: None,
         }
     );
 }
@@ -63,6 +66,7 @@ fn test_parse_package_ref_extras_and_version() {
             name: "geopandas".to_string(),
             extras: HashSet::from(["all".to_string()]),
             version_spec: Some("==5.0.0".to_string()),
+            marker: None,
         }
     );
 }
@@ -75,14 +79,19 @@ fn test_parse_package_ref_range() {
         ParsedPackageRef {
             name: "numpy".to_string(),
             extras: HashSet::new(),
-            version_spec: Some(">=1.20,<2.0".to_string()),
+            // uv_pep440 规范化后会在逗号后保留一个空格。
+            version_spec: Some(">=1.20, <2.0".to_string()),
+            marker: None,
         }
     );
 }
 
 #[test]
-fn test_parse_package_ref_rejects_space() {
-    assert!(parse_package_ref("numpy == 2.5.0").is_err());
+fn test_parse_package_ref_accepts_space_in_version_spec() {
+    // 改为 PEP 508 解析后，操作符两侧的空格合法。
+    let parsed = parse_package_ref("numpy == 2.5.0").unwrap();
+    assert_eq!(parsed.name, "numpy");
+    assert_eq!(parsed.version_spec.as_deref(), Some("==2.5.0"));
 }
 
 #[test]
@@ -457,4 +466,84 @@ fn test_spec_to_range_comma() {
     assert!(range.contains(&v1));
     assert!(!range.contains(&v2));
     assert!(!range.contains(&v0));
+}
+
+// ── 顶层 packages 的 marker 语义 ──
+
+fn win_target() -> TargetEnv {
+    TargetEnv::test_env("windows", "x64", "3.12")
+}
+
+fn aarch64_target() -> TargetEnv {
+    TargetEnv::test_env("linux", "aarch64", "3.12")
+}
+
+#[test]
+fn test_package_ref_marker_parsed() {
+    let parsed = parse_package_ref("pywin32; sys_platform == 'win32'").unwrap();
+    assert_eq!(parsed.name, "pywin32");
+    assert!(parsed.marker.is_some(), "marker should be captured");
+    assert!(parsed.version_spec.is_none());
+}
+
+#[test]
+fn test_package_ref_without_marker_has_none() {
+    let parsed = parse_package_ref("numpy").unwrap();
+    assert!(parsed.marker.is_none());
+}
+
+#[test]
+fn test_package_ref_marker_matches_only_its_target() {
+    let parsed = parse_package_ref("pywin32; sys_platform == 'win32'").unwrap();
+    assert!(parsed.matches_target(&win_target()).unwrap());
+    assert!(!parsed.matches_target(&linux_target()).unwrap());
+}
+
+#[test]
+fn test_package_ref_marker_distinguishes_architectures() {
+    let parsed =
+        parse_package_ref("numpy; platform_machine == 'aarch64'").unwrap();
+    assert!(parsed.matches_target(&aarch64_target()).unwrap());
+    assert!(!parsed.matches_target(&linux_target()).unwrap());
+}
+
+#[test]
+fn test_package_ref_without_marker_matches_all_targets() {
+    let parsed = parse_package_ref("requests").unwrap();
+    for target in [linux_target(), win_target(), aarch64_target()] {
+        assert!(parsed.matches_target(&target).unwrap());
+    }
+}
+
+#[test]
+fn test_collect_pkg_targets_unions_distinct_markers() {
+    let packages = vec![
+        "pywin32; sys_platform == 'win32'".to_string(),
+        "pywin32; sys_platform == 'linux'".to_string(),
+    ];
+    let targets = vec![linux_target(), win_target()];
+    let map = pubgrub::collect_pkg_targets(&packages, &targets).unwrap();
+    let indices = map.get("pywin32").expect("pywin32 should be present");
+    assert!(indices.contains(&0), "linux target index should apply");
+    assert!(indices.contains(&1), "windows target index should apply");
+}
+
+#[test]
+fn test_collect_pkg_targets_restricts_to_matching_target() {
+    let packages = vec!["pywin32; sys_platform == 'win32'".to_string()];
+    let targets = vec![linux_target(), win_target()];
+    let map = pubgrub::collect_pkg_targets(&packages, &targets).unwrap();
+    let indices = map.get("pywin32").expect("pywin32 should be present");
+    assert!(!indices.contains(&0), "linux target must not apply");
+    assert!(indices.contains(&1), "windows target must apply");
+}
+
+#[test]
+fn test_collect_pkg_refs_merges_duplicate_entries() {
+    let packages =
+        vec!["numpy[extra1]".to_string(), "numpy[extra2]".to_string()];
+    let refs = pubgrub::collect_pkg_refs(&packages);
+    let numpy = refs.get("numpy").expect("numpy present");
+    assert!(numpy.extras.contains("extra1"));
+    assert!(numpy.extras.contains("extra2"));
 }

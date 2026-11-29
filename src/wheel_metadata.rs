@@ -129,8 +129,8 @@ fn requires_dist_value(line: &str) -> Option<String> {
     }
 }
 
-fn is_direct_url_req(req: &pep508_rs::Requirement) -> bool {
-    matches!(req.version_or_url, Some(pep508_rs::VersionOrUrl::Url(_)))
+fn is_direct_url_req(req: &uv_pep508::Requirement) -> bool {
+    matches!(req.version_or_url, Some(uv_pep508::VersionOrUrl::Url(_)))
 }
 
 fn try_redact_whole_url(token: &str) -> Option<String> {
@@ -200,7 +200,7 @@ pub fn safe_requires_dist_summary(line: &str) -> String {
 fn push_package_name(
     names: &mut Vec<String>,
     line: &str,
-    req: &pep508_rs::Requirement,
+    req: &uv_pep508::Requirement,
 ) {
     if is_direct_url_req(req) {
         tracing::warn!(
@@ -223,7 +223,7 @@ fn push_package_name(
 pub fn extract_package_names(requires_dist: &[String]) -> Vec<String> {
     let mut names = Vec::new();
     for line in requires_dist {
-        match line.parse::<pep508_rs::Requirement>() {
+        match line.parse::<uv_pep508::Requirement>() {
             Ok(req) => push_package_name(&mut names, line, &req),
             Err(e) => {
                 tracing::warn!(

@@ -1,4 +1,4 @@
-use pep440_rs::Version;
+use uv_pep440::Version;
 
 use super::markers::MarkerError;
 use super::metadata_types::MetadataError;

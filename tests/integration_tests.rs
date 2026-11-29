@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::process::Command;
 
-use pep440_rs::Version;
 use pip_mirror::http::HttpClient;
 use pip_mirror::resolver::eligibility::{SolveContext, version_matches_target};
 use pip_mirror::resolver::metadata::MetadataCache;
@@ -9,6 +8,7 @@ use pip_mirror::resolver::plan::{PlanParams, build_dependency_plan};
 use pip_mirror::resolver::pubgrub::{bare_name, collect_pkg_refs};
 use pip_mirror::resolver::solve::solve_one_target;
 use pip_mirror::resolver::types::TargetEnv;
+use uv_pep440::Version;
 
 const LINUX_MAX_GLIBC: &str = "2.39";
 const TEST_RESOLVE_WORKERS: usize = 4;

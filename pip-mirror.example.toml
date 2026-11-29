@@ -1,5 +1,10 @@
-# 要同步的包列表，支持 extras（如 markitdown[pptx,docx]），
-# 也支持直接指定 whl 下载 URL（http/https/file）
+# 要同步的包列表，支持 PEP 508 语法的包引用：
+#   - 包名：               "numpy"
+#   - extras：             "markitdown[pptx,docx]"
+#   - 版本约束：           "numpy>=1.20,<2.0"
+#   - 环境标记：           "pywin32; sys_platform == 'win32'"
+#   - 组合：               "numpy[all]>=1.20; platform_machine == 'aarch64'"
+# 也可用 `{ url = "..." }` 直接指定 whl 下载 URL（http/https/file）。
 packages = [
     # ---------- Web UI / 应用框架 ----------
     "gradio",
@@ -273,9 +278,10 @@ server_port = 8080
 # 不配置时默认覆盖全部内置组合
 # python: Python 版本号，如 "3.10" 或 "3.10.0"
 # os:     操作系统，支持 "linux" | "windows"
-# arch:   架构，支持 "x64" | "x86"（windows 下 x86 仅 Python 3.8 支持）
+# arch:   架构，支持 "x64" | "x86" | "aarch64"（x86 仅 Windows Python 3.8 支持）
 # targets = [
 #     { python = "3.10", os = "linux", arch = "x64" },
 #     { python = "3.11", os = "linux", arch = "x64" },
+#     { python = "3.12", os = "linux", arch = "aarch64" },
 #     { python = "3.10", os = "windows", arch = "x64" },
 # ]

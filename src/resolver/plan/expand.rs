@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use dashmap::DashMap;
 use futures::{StreamExt, stream};
-use pep440_rs::Version;
+use uv_pep440::Version;
 
 use crate::resolver::error::ResolveError;
 use crate::resolver::metadata::MetadataCache;

@@ -9,15 +9,20 @@ use crate::config::TargetSpec;
 pub const SUPPORTED_RESOLUTION_TARGETS: &[(&str, &str, &str)] = &[
     // (python, os, arch)
     ("3.8", "linux", "x86_64"),
+    ("3.8", "linux", "aarch64"),
     ("3.8", "win32", "x86"),
     ("3.8", "win32", "AMD64"),
     ("3.9", "linux", "x86_64"),
+    ("3.9", "linux", "aarch64"),
     ("3.9", "win32", "AMD64"),
     ("3.10", "linux", "x86_64"),
+    ("3.10", "linux", "aarch64"),
     ("3.10", "win32", "AMD64"),
     ("3.11", "linux", "x86_64"),
+    ("3.11", "linux", "aarch64"),
     ("3.11", "win32", "AMD64"),
     ("3.12", "linux", "x86_64"),
+    ("3.12", "linux", "aarch64"),
     ("3.12", "win32", "AMD64"),
 ];
 
@@ -119,12 +124,12 @@ impl TargetEnv {
         specs.iter().filter_map(TargetEnv::from_spec).collect()
     }
 
-    /// Convert to pep508_rs::MarkerEnvironment for marker evaluation.
+    /// Convert to uv_pep508::MarkerEnvironment for marker evaluation.
     pub fn to_marker_env(
         &self,
-    ) -> Result<pep508_rs::MarkerEnvironment, pep440_rs::VersionParseError>
+    ) -> Result<uv_pep508::MarkerEnvironment, uv_pep440::VersionParseError>
     {
-        use pep508_rs::MarkerEnvironmentBuilder;
+        use uv_pep508::MarkerEnvironmentBuilder;
 
         MarkerEnvironmentBuilder {
             implementation_name: self.implementation_name.as_str(),
@@ -144,6 +149,38 @@ impl TargetEnv {
         .try_into()
     }
 
+    /// The `uv-platform-tags` representation of this target's platform.
+    ///
+    /// Linux 目标按配置声明的最大 glibc 构造 manylinux 平台；不做运行时探测。
+    pub fn to_uv_platform(
+        &self,
+        max_glibc: &str,
+    ) -> uv_platform_tags::Platform {
+        uv_platform_tags::Platform::new(self.uv_os(max_glibc), self.uv_arch())
+    }
+
+    fn uv_os(&self, max_glibc: &str) -> uv_platform_tags::Os {
+        match self.sys_platform.as_str() {
+            "linux" => {
+                let (major, minor) = parse_glibc_floor(max_glibc);
+                uv_platform_tags::Os::Manylinux { major, minor }
+            }
+            "win32" => uv_platform_tags::Os::Windows,
+            _ => uv_platform_tags::Os::Manylinux {
+                major: 2,
+                minor: 39,
+            },
+        }
+    }
+
+    fn uv_arch(&self) -> uv_platform_tags::Arch {
+        match self.platform_machine.as_str() {
+            "aarch64" | "arm64" => uv_platform_tags::Arch::Aarch64,
+            "x86" | "i686" => uv_platform_tags::Arch::X86,
+            _ => uv_platform_tags::Arch::X86_64,
+        }
+    }
+
     /// Test helper — builds a TargetEnv from raw identifiers, panics on invalid input.
     pub fn test_env(os: &str, arch: &str, py: &str) -> TargetEnv {
         TargetEnv::builder()
@@ -156,6 +193,17 @@ impl TargetEnv {
 }
 
 // ── type-state builder ──────────────────────────────────────────────────────
+
+/// 解析 `major.minor` 形式的 glibc 版本，非法或缺失时回退到 2.39。
+fn parse_glibc_floor(value: &str) -> (u16, u16) {
+    let Some((major, minor)) = value.split_once('.') else {
+        return (2, 39);
+    };
+    let (Ok(major), Ok(minor)) = (major.parse(), minor.parse()) else {
+        return (2, 39);
+    };
+    (major, minor)
+}
 
 /// Phase 1: empty builder — only `.platform()` is available.
 pub struct PlatformBuilder;
@@ -182,6 +230,9 @@ impl PlatformBuilder {
         match (os_lower, arch_lower) {
             ("linux", "x64" | "x86_64" | "amd64") => {
                 Some(("linux", "Linux", "x86_64", "posix"))
+            }
+            ("linux", "aarch64" | "arm64") => {
+                Some(("linux", "Linux", "aarch64", "posix"))
             }
             ("win32" | "windows", "x86") => {
                 Some(("win32", "Windows", "x86", "nt"))

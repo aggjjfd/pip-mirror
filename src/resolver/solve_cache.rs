@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use dashmap::DashMap;
 use futures::{StreamExt, stream};
-use pep440_rs::Version;
 use tracing::debug;
 use type_state_builder::TypeStateBuilder;
+use uv_pep440::Version;
 
 use super::eligibility::{ParsedDepsCacheKey, version_matches_target};
 use super::error::ResolveError;

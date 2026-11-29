@@ -97,7 +97,7 @@ pub fn dedupe_planned_files(files: &mut Vec<DownloadableItem>) {
 }
 
 pub fn dedupe_solved_versions(
-    solved: &mut dashmap::DashMap<String, Vec<pep440_rs::Version>>,
+    solved: &mut dashmap::DashMap<String, Vec<uv_pep440::Version>>,
 ) {
     for mut entry in solved.iter_mut() {
         entry.value_mut().sort_by(|a, b| b.cmp(a));

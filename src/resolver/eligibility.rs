@@ -2,8 +2,8 @@ use std::str::FromStr;
 
 use dashmap::DashMap;
 use futures::{StreamExt, stream};
-use pep440_rs::{Version, VersionSpecifier, VersionSpecifiers};
 use pubgrub::Range;
+use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 
 use crate::filters::version_is_installable_for_target;
 

@@ -2,149 +2,109 @@ use std::collections::HashSet;
 use std::str::FromStr;
 
 use crate::resolver::types::TargetEnv;
-use pep440_rs::VersionSpecifiers;
+use uv_distribution_filename::WheelFilename;
+use uv_platform_tags::{Tags, TagsOptions};
 
 pub mod file;
 pub use file::ResolvedFile;
 
-static REJECTED_SUBSTRINGS: &[&str] = &[
-    "aarch64",
-    "arm64",
-    "armv",
-    "arm_",
-    "armhf",
-    "armel",
-    "arm32",
-    "musllinux",
-    "macosx",
-    "s390x",
-    "ppc64le",
-    "ppc64",
-    "riscv64",
-    "wasm32",
-];
-
-/// Parse a manylinux tag into its (major, minor) glibc version.
+/// 为某个目标环境构造 uv 的兼容标签集合。
 ///
-/// Supported forms:
-/// - manylinux1_x86_64        → (2, 5)
-/// - manylinux2010_x86_64     → (2, 12)
-/// - manylinux2014_x86_64     → (2, 17)
-/// - manylinux_2_28_x86_64    → (2, 28)
-/// - manylinux_2_39_x86_64    → (2, 39)
-fn parse_manylinux_glibc(tag: &str) -> Option<(u32, u32)> {
-    if tag.contains("manylinux1_") {
-        return Some((2, 5));
-    }
-    if tag.contains("manylinux2010_") {
-        return Some((2, 12));
-    }
-    if tag.contains("manylinux2014_") {
-        return Some((2, 17));
-    }
-    // manylinux_2_X_y → (2, X)
-    if let Some(start) = tag.find("manylinux_2_") {
-        let rest = &tag[start + "manylinux_2_".len()..];
-        if let Some(end) = rest.find('_') {
-            let minor: u32 = rest[..end].parse().ok()?;
-            return Some((2, minor));
+/// 这是一个纯函数式结果：同一 `(platform, python_version, max_glibc)` 反复调用开销不小，
+/// 因此在 `select_files_for_version` 这类批量路径上由调用方缓存。
+pub fn compatible_tags_for_target(
+    target: &TargetEnv,
+    max_glibc: &str,
+) -> Option<Tags> {
+    let (major, minor) = parse_python_minor(target.python_version())?;
+    let platform = target.to_uv_platform(max_glibc);
+    Tags::from_env(
+        platform,
+        (major, minor),
+        "cpython",
+        (major, minor),
+        TagsOptions {
+            manylinux_compatible: true,
+            is_cross: true,
+            ..Default::default()
+        },
+    )
+    .ok()
+}
+
+fn parse_python_minor(version: &str) -> Option<(u8, u8)> {
+    let mut parts = version.split('.');
+    let major: u8 = parts.next()?.parse().ok()?;
+    let minor: u8 = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+fn wheel_filename(filename: &str) -> Option<WheelFilename> {
+    match WheelFilename::from_str(filename) {
+        Ok(wheel) => Some(wheel),
+        Err(err) => {
+            tracing::debug!("无法解析 wheel 文件名 `{filename}`: {err}");
+            None
         }
     }
-    None
 }
 
-fn parse_glibc_version(s: &str) -> Option<(u32, u32)> {
-    let (major, minor) = s.split_once('.')?;
-    Some((major.parse().ok()?, minor.parse().ok()?))
-}
-
-const DEFAULT_MAX_GLIBC: (u32, u32) = (2, 39);
-const TARGET_LINUX_X86_64: &str = "linux_x86_64";
-const TARGET_WIN32: &str = "win32";
-const TARGET_WIN_AMD64: &str = "win_amd64";
-
-/// Check whether a wheel filename is acceptable under the given glibc limit.
+/// 判断 wheel 是否属于本工具支持的目标平台家族。
 ///
-/// A wheel is accepted if any of its platform tags is:
-/// - "any"
-/// - "win32" / "win_amd64"
-/// - "linux_x86_64"
-/// - a manylinux_x86_64 tag with glibc <= max_glibc
-///
-/// A wheel is rejected if any tag contains a rejected substring
-/// (e.g. musllinux, aarch64, macosx).
-fn parse_and_filter_tags(filename: &str) -> Option<Vec<&str>> {
-    let sub_tags = parse_wheel_platform(filename)?;
-    if sub_tags
-        .iter()
-        .any(|tag| REJECTED_SUBSTRINGS.iter().any(|r| tag.contains(r)))
-    {
-        return None;
-    }
-    Some(sub_tags)
-}
-
-fn is_accepted_wheel_impl(filename: &str, max_glibc: (u32, u32)) -> bool {
-    let Some(sub_tags) = parse_and_filter_tags(filename) else {
+/// 只做平台家族层面的粗筛：接受任何架构的 manylinux / linux、Windows 与纯 Python
+/// wheel。musllinux、macOS 等不在同步范围内。具体架构与 glibc 上限的精确匹配由
+/// [`wheel_is_installable_for_target`] 按目标判断，因此 aarch64 不会被提前丢弃。
+pub fn is_accepted_wheel(filename: &str) -> bool {
+    let Some(wheel) = wheel_filename(filename) else {
         return false;
     };
-    sub_tags.iter().any(|tag| {
-        matches!(*tag, "any" | "win32" | "win_amd64" | "linux_x86_64")
-            || (tag.contains("manylinux")
-                && tag.contains("x86_64")
-                && parse_manylinux_glibc(tag)
-                    .is_some_and(|glibc| glibc <= max_glibc))
-    })
+    wheel
+        .platform_tags()
+        .iter()
+        .any(|tag| tag.is_any() || tag.is_windows() || is_glibc_linux_tag(tag))
 }
 
-/// Check whether a wheel is globally acceptable (using default max glibc 2.39).
-pub fn is_accepted_wheel(filename: &str) -> bool {
-    is_accepted_wheel_impl(filename, DEFAULT_MAX_GLIBC)
+/// 是否属于 glibc Linux（manylinux / 裸 linux），排除 musllinux。
+fn is_glibc_linux_tag(tag: &uv_platform_tags::PlatformTag) -> bool {
+    tag.is_linux()
+        && !matches!(tag, uv_platform_tags::PlatformTag::Musllinux { .. })
 }
 
 /// Check whether a wheel is acceptable under a custom glibc limit.
-pub fn is_accepted_wheel_with_glibc(filename: &str, max_glibc: &str) -> bool {
-    let glibc = parse_glibc_version(max_glibc).unwrap_or(DEFAULT_MAX_GLIBC);
-    is_accepted_wheel_impl(filename, glibc)
-}
-
-/// Parse the platform tag(s) from a wheel filename.
-/// Returns `None` if the file is not a `.whl`.
-mod wheel_abi;
-pub use wheel_abi::{parse_wheel_platform, python_abi_matches_target};
-
-/// Map a wheel platform sub-tag → set of target platform names.
-fn map_sub_tag(sub: &str, covered: &mut HashSet<&'static str>) {
-    match sub {
-        "win32" => {
-            covered.insert("win32");
-        }
-        "win_amd64" => {
-            covered.insert("win_amd64");
-        }
-        s if s.contains("x86_64") || s.contains("_x86_64") => {
-            covered.insert("linux_x86_64");
-        }
-        _ => {}
-    }
-}
-
-pub fn platform_to_target(tag: &str) -> HashSet<&'static str> {
-    if tag == "any" {
-        return ["win32", "win_amd64", "linux_x86_64"].into();
-    }
-    let mut covered = HashSet::new();
-    for sub in tag.split('.') {
-        map_sub_tag(sub, &mut covered);
-    }
-    covered
+pub fn is_accepted_wheel_with_glibc(filename: &str, _max_glibc: &str) -> bool {
+    is_accepted_wheel(filename)
 }
 
 pub fn is_pure_python_wheel(filename: &str) -> bool {
-    let Some(sub_tags) = parse_wheel_platform(filename) else {
+    wheel_filename(filename)
+        .is_some_and(|wheel| wheel.platform_tags().iter().any(|t| t.is_any()))
+}
+
+/// 判断 wheel 是否覆盖某个目标标识（如 `linux_aarch64`、`win_amd64`）。
+///
+/// 只看平台族与架构，不涉及 glibc 上限。
+pub fn wheel_matches_target_id(filename: &str, target: &str) -> bool {
+    let Some(wheel) = wheel_filename(filename) else {
         return false;
     };
-    sub_tags.contains(&"any")
+    wheel
+        .platform_tags()
+        .iter()
+        .any(|tag| tag.is_any() || tag_matches_target_id(tag, target))
+}
+
+fn tag_matches_target_id(
+    tag: &uv_platform_tags::PlatformTag,
+    target: &str,
+) -> bool {
+    match target {
+        "linux_x86_64" => tag.is_linux() && tag.is_x86_64(),
+        "linux_aarch64" => tag.is_linux() && tag.is_arm(),
+        "linux_x86" => tag.is_linux() && tag.is_x86(),
+        "win_amd64" => matches!(tag, uv_platform_tags::PlatformTag::WinAmd64),
+        "win32" => matches!(tag, uv_platform_tags::PlatformTag::Win32),
+        _ => false,
+    }
 }
 
 pub fn is_source_distribution(filename: &str) -> bool {
@@ -159,47 +119,6 @@ pub fn sdist_fallback_allowed(
     include_source: bool,
 ) -> bool {
     include_source && files.iter().any(|f| is_source_distribution(&f.filename))
-}
-
-fn target_platform_key(target: &TargetEnv) -> Option<&'static str> {
-    match (target.sys_platform(), target.platform_machine()) {
-        ("linux", "x86_64") => Some(TARGET_LINUX_X86_64),
-        ("win32", "x86") => Some(TARGET_WIN32),
-        ("win32", "AMD64") => Some(TARGET_WIN_AMD64),
-        _ => None,
-    }
-}
-
-fn tag_matches_target(
-    tag: &str,
-    target_key: &str,
-    max_glibc: (u32, u32),
-) -> bool {
-    match target_key {
-        TARGET_LINUX_X86_64 => {
-            matches!(tag, "any" | "linux_x86_64")
-                || (tag.contains("manylinux")
-                    && tag.contains("x86_64")
-                    && parse_manylinux_glibc(tag)
-                        .is_some_and(|glibc| glibc <= max_glibc))
-        }
-        TARGET_WIN32 => matches!(tag, "any" | "win32"),
-        TARGET_WIN_AMD64 => matches!(tag, "any" | "win_amd64"),
-        _ => false,
-    }
-}
-
-fn wheel_matches_target(
-    filename: &str,
-    target_key: &str,
-    max_glibc: (u32, u32),
-) -> bool {
-    let Some(sub_tags) = parse_and_filter_tags(filename) else {
-        return false;
-    };
-    sub_tags
-        .iter()
-        .any(|tag| tag_matches_target(tag, target_key, max_glibc))
 }
 
 fn push_normalized(result: &mut String, ch: char, prev_was_sep: &mut bool) {
@@ -232,14 +151,13 @@ pub fn wheel_is_installable_for_target(
     target: &TargetEnv,
     max_glibc: &str,
 ) -> bool {
-    if !python_abi_matches_target(filename, target) {
-        return false;
-    }
-    let Some(target_key) = target_platform_key(target) else {
+    let Some(tags) = compatible_tags_for_target(target, max_glibc) else {
         return false;
     };
-    let glibc = parse_glibc_version(max_glibc).unwrap_or(DEFAULT_MAX_GLIBC);
-    wheel_matches_target(filename, target_key, glibc)
+    let Some(wheel) = wheel_filename(filename) else {
+        return false;
+    };
+    wheel.is_compatible(&tags)
 }
 
 pub fn version_is_installable_for_target(
@@ -264,10 +182,8 @@ fn wheel_is_download_candidate(
     fi: &ResolvedFile,
     targets: &[TargetEnv],
     max_glibc: &str,
-    glibc: (u32, u32),
 ) -> bool {
     fi.filename.ends_with(".whl")
-        && is_accepted_wheel_impl(&fi.filename, glibc)
         && targets.iter().any(|target| {
             wheel_is_installable_for_target(&fi.filename, target, max_glibc)
         })
@@ -283,11 +199,9 @@ pub fn select_files_for_version(
     include_source: bool,
     max_glibc: &str,
 ) -> Vec<ResolvedFile> {
-    let glibc = parse_glibc_version(max_glibc).unwrap_or(DEFAULT_MAX_GLIBC);
-
     let mut kept_wheels = Vec::new();
     for fi in files {
-        if wheel_is_download_candidate(fi, targets, max_glibc, glibc) {
+        if wheel_is_download_candidate(fi, targets, max_glibc) {
             kept_wheels.push(fi.clone());
         }
     }
@@ -312,67 +226,47 @@ pub fn select_files_for_version(
     Vec::new()
 }
 
-/// 解析后的包引用，包含归一化名称、extras 集合和可选版本约束。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 解析后的包引用：归一化名称、extras、可选版本约束与可选环境标记。
+///
+/// 直接基于 `uv_pep508::Requirement` 解析，与 `pyproject.toml` 的 PEP 508 语义一致：
+/// 支持 `name[extras]specifier` 与 `; marker`，且不再要求版本约束中禁止空格。
+#[derive(Debug, Clone)]
 pub struct ParsedPackageRef {
     pub name: String,
     pub extras: HashSet<String>,
     pub version_spec: Option<String>,
+    /// 环境标记；`None` 表示无条件适用。
+    pub marker: Option<uv_pep508::MarkerTree>,
 }
 
-/// 从包引用字符串中提取 `[extras]`，返回剩余包名部分（含版本约束）和 extras 集合。
-fn parse_extras_and_rest(
-    raw: &str,
-) -> Result<(String, HashSet<String>), String> {
-    let Some((name, rest)) = raw.split_once('[') else {
-        return Ok((raw.to_string(), HashSet::new()));
-    };
-    let (extras_str, after_bracket) = rest
-        .split_once(']')
-        .ok_or_else(|| "缺少右括号 ']'".to_string())?;
-    if !after_bracket.is_empty()
-        && !after_bracket.starts_with(['>', '<', '=', '!', '~'])
-    {
-        return Err(format!("']' 后存在非版本约束内容: {after_bracket}"));
+impl PartialEq for ParsedPackageRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.extras == other.extras
+            && self.version_spec == other.version_spec
+            && self.marker.as_ref().and_then(|m| m.try_to_string())
+                == other.marker.as_ref().and_then(|m| m.try_to_string())
     }
-    let extras = extras_str
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    Ok((format!("{name}{after_bracket}"), extras))
 }
 
-/// 判断字符是否属于包名字符（字母、数字、`_`、`.`、`-`）。
-fn is_package_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-'
-}
+impl Eq for ParsedPackageRef {}
 
-/// 把包名部分拆成名称和可选版本约束字符串。
-fn split_name_and_spec(
-    name_part: &str,
-) -> Result<(&str, Option<&str>), String> {
-    match name_part.find(|c: char| !is_package_name_char(c)) {
-        None => Ok((name_part, None)),
-        Some(0) => Err("包名缺失".to_string()),
-        Some(idx) => {
-            let (name, spec) = name_part.split_at(idx);
-            Ok((name, Some(spec.trim())))
+impl ParsedPackageRef {
+    /// 该引用在给定目标环境下是否适用。
+    ///
+    /// 无 marker 时恒为真；marker 无法构造目标环境时返回错误。
+    pub fn matches_target(&self, target: &TargetEnv) -> Result<bool, String> {
+        let Some(marker) = &self.marker else {
+            return Ok(true);
+        };
+        if marker.is_true() {
+            return Ok(true);
         }
+        let env = target
+            .to_marker_env()
+            .map_err(|e| format!("无法构造目标环境: {e}"))?;
+        Ok(marker.evaluate(&env, &[]))
     }
-}
-
-/// 校验版本约束字符串：不能为空、不能包含空格，且必须是合法的 PEP 440 约束。
-fn validate_version_spec_str(spec: &str) -> Result<(), String> {
-    if spec.is_empty() {
-        return Err("版本约束不能为空".to_string());
-    }
-    if spec.contains(' ') {
-        return Err("版本约束中不允许空格".to_string());
-    }
-    VersionSpecifiers::from_str(spec)
-        .map(|_| ())
-        .map_err(|err| format!("无效版本约束: {err}"))
 }
 
 /// 解析配置中的包引用字符串。
@@ -381,25 +275,59 @@ fn validate_version_spec_str(spec: &str) -> Result<(), String> {
 /// - `numpy`
 /// - `markitdown[pptx,docx]`
 /// - `numpy==2.5.0`
-/// - `geopandas[all]==5.0.0`
 /// - `numpy>=1.20,<2.0`
-///
-/// 版本操作符两侧不允许空格。
+/// - `pywin32; sys_platform == 'win32'`
+/// - `numpy[all]>=1.20; platform_machine == 'x86_64'`
 pub fn parse_package_ref(raw: &str) -> Result<ParsedPackageRef, String> {
     if raw.is_empty() {
         return Err("包引用不能为空".to_string());
     }
-
-    let (name_part, extras) = parse_extras_and_rest(raw)?;
-    let (name, spec) = split_name_and_spec(&name_part)
-        .map_err(|reason| format!("{reason}: {raw}"))?;
-    if let Some(s) = spec {
-        validate_version_spec_str(s)?;
-    }
+    let requirement: uv_pep508::Requirement<uv_pep508::VerbatimUrl> =
+        raw.parse().map_err(
+            |e: uv_pep508::Pep508Error<uv_pep508::VerbatimUrl>| e.to_string(),
+        )?;
+    reject_direct_url(&requirement, raw)?;
 
     Ok(ParsedPackageRef {
-        name: normalize_package_name(name),
-        extras,
-        version_spec: spec.map(|s| s.to_string()),
+        name: requirement.name.to_string(),
+        extras: requirement.extras.iter().map(|e| e.to_string()).collect(),
+        version_spec: version_spec_of(&requirement),
+        marker: marker_of(&requirement),
     })
+}
+
+fn reject_direct_url(
+    requirement: &uv_pep508::Requirement<uv_pep508::VerbatimUrl>,
+    raw: &str,
+) -> Result<(), String> {
+    if matches!(
+        requirement.version_or_url,
+        Some(uv_pep508::VersionOrUrl::Url(_))
+    ) {
+        return Err(format!(
+            "包引用 `{raw}` 包含直接 URL；如需指定 whl，请使用 `{{ url = \"...\" }}` 表格式"
+        ));
+    }
+    Ok(())
+}
+
+fn version_spec_of(
+    requirement: &uv_pep508::Requirement<uv_pep508::VerbatimUrl>,
+) -> Option<String> {
+    match &requirement.version_or_url {
+        Some(uv_pep508::VersionOrUrl::VersionSpecifier(spec)) => {
+            Some(spec.to_string())
+        }
+        _ => None,
+    }
+}
+
+fn marker_of(
+    requirement: &uv_pep508::Requirement<uv_pep508::VerbatimUrl>,
+) -> Option<uv_pep508::MarkerTree> {
+    if requirement.marker.is_true() {
+        None
+    } else {
+        Some(requirement.marker)
+    }
 }

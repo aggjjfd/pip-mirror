@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use pep440_rs::Version;
+use uv_pep440::Version;
 
 use crate::filters::ResolvedFile;
 

@@ -214,8 +214,9 @@ impl ConfigValidator {
     ) -> Result<(), ConfigError> {
         let mut seen: HashMap<String, Option<String>> = HashMap::new();
         for spec in packages.iter().filter_map(|s| s.as_name()) {
-            let (name, version_spec) = parse_and_validate_package_ref(spec)?;
-            check_duplicate_package_ref(&mut seen, name, version_spec)?;
+            let (name, version_spec, marker) =
+                parse_and_validate_package_ref(spec)?;
+            check_duplicate_package_ref(&mut seen, name, version_spec, marker)?;
         }
         Ok(())
     }
@@ -269,7 +270,7 @@ impl ConfigValidator {
 
 fn parse_and_validate_package_ref(
     spec: &str,
-) -> Result<(String, Option<String>), ConfigError> {
+) -> Result<(String, Option<String>, Option<String>), ConfigError> {
     let parsed = match parse_package_ref(spec) {
         Ok(p) => p,
         Err(reason) => {
@@ -292,20 +293,26 @@ fn parse_and_validate_package_ref(
         });
     }
 
-    Ok((parsed.name, parsed.version_spec))
+    let marker = parsed.marker.as_ref().and_then(|m| m.try_to_string());
+    Ok((parsed.name, parsed.version_spec, marker))
 }
 
 fn check_duplicate_package_ref(
     seen: &mut HashMap<String, Option<String>>,
     name: String,
     version_spec: Option<String>,
+    marker: Option<String>,
 ) -> Result<(), ConfigError> {
-    if let Some(existing) = seen.get(&name)
+    // 条目身份由 `(包名, marker)` 决定：只有 marker 不同时，同名包才允许并存
+    // （例如 `x; sys_platform == 'linux'` 与 `x; sys_platform == 'win32'`）。
+    // 同一 marker（含两者都无 marker）下重复出现且给出不同版本约束，是真正的歧义。
+    let key = format!("{name}|{}", marker.as_deref().unwrap_or(""));
+    if let Some(existing) = seen.get(&key)
         && (existing.is_some() || version_spec.is_some())
     {
         return Err(ConfigError::DuplicateVersionSpec { package: name });
     }
-    seen.insert(name, version_spec);
+    seen.insert(key, version_spec);
     Ok(())
 }
 

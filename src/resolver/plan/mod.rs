@@ -5,8 +5,8 @@ use std::{
 
 use dashmap::DashMap;
 use futures::{StreamExt, stream};
-use pep440_rs::Version;
 use tracing::{debug, info};
+use uv_pep440::Version;
 
 use crate::downloader::{Downloadable, DownloadableItem, RemoteFile};
 use crate::filters::{ParsedPackageRef, ResolvedFile};
@@ -78,34 +78,50 @@ fn pkg_refs_to_extras(
         .collect()
 }
 
-async fn build_dependency_plan_inner(
-    params: &PlanParams<'_>,
-    client: &HttpClient,
-    progress: &Option<ProgressHandle>,
-) -> Result<(DependencyPlan, usize), ResolveError> {
+fn build_cache(params: &PlanParams<'_>, client: &HttpClient) -> MetadataCache {
     let base_url = params
         .pypi_urls
         .first()
         .map(String::as_str)
         .unwrap_or("https://pypi.org")
         .to_string();
-    let cache =
-        MetadataCache::new(client.clone(), base_url, params.metadata_workers);
-    let top_versions = collect_top_versions(params, &cache).await?;
-    let pkg_extras = pkg_refs_to_extras(collect_pkg_refs(params.top_packages));
-    let targets = if params.targets.is_empty() {
-        TargetEnv::all_resolution_targets()
-    } else {
-        params.targets.clone()
-    };
+    MetadataCache::new(client.clone(), base_url, params.metadata_workers)
+}
 
-    let jobs = build_solve_jobs(&top_versions, &pkg_extras, &targets);
+fn emit_phase_started(progress: &Option<ProgressHandle>, job_count: usize) {
     if let Some(p) = progress {
         p.emit(SyncEvent::PhaseStarted {
             phase: "resolve",
-            total: Some(jobs.len() as u64),
+            total: Some(job_count as u64),
         });
     }
+}
+
+/// 解析生效的目标集合：未配置时回退到内置的全量组合。
+fn effective_targets(params: &PlanParams<'_>) -> Vec<TargetEnv> {
+    if params.targets.is_empty() {
+        TargetEnv::all_resolution_targets()
+    } else {
+        params.targets.clone()
+    }
+}
+
+async fn build_dependency_plan_inner(
+    params: &PlanParams<'_>,
+    client: &HttpClient,
+    progress: &Option<ProgressHandle>,
+) -> Result<(DependencyPlan, usize), ResolveError> {
+    let cache = build_cache(params, client);
+    let top_versions = collect_top_versions(params, &cache).await?;
+    let pkg_extras = pkg_refs_to_extras(collect_pkg_refs(params.top_packages));
+    let targets = effective_targets(params);
+    let pkg_targets =
+        super::pubgrub::collect_pkg_targets(params.top_packages, &targets)
+            .map_err(ResolveError::Config)?;
+
+    let jobs =
+        build_solve_jobs(&top_versions, &pkg_extras, &pkg_targets, &targets);
+    emit_phase_started(progress, jobs.len());
 
     let solve_cache = Arc::new(SolveResultCache::new());
     let parsed_deps_cache: Arc<
@@ -149,7 +165,13 @@ async fn build_plan_from_solutions(
     )
     .await?;
     merge_top_versions(&expanded, top_versions);
-    let planned_files = collect_planned_files(params, cache, &expanded).await?;
+    let targets = effective_targets(params);
+    let pkg_targets =
+        super::pubgrub::collect_pkg_targets(params.top_packages, &targets)
+            .map_err(ResolveError::Config)?;
+    let planned_files =
+        collect_planned_files(params, cache, &expanded, &pkg_targets, &targets)
+            .await?;
     let prefetched_files = super::build_requires::collect_prefetched_sdists(
         cache,
         &planned_files,
@@ -249,21 +271,25 @@ async fn collect_planned_files(
     params: &PlanParams<'_>,
     cache: &MetadataCache,
     expanded: &DashMap<String, Vec<Version>>,
+    pkg_targets: &HashMap<String, HashSet<usize>>,
+    targets: &[TargetEnv],
 ) -> Result<Vec<DownloadableItem>, ResolveError> {
-    let targets = if params.targets.is_empty() {
-        super::types::TargetEnv::all_resolution_targets()
-    } else {
-        params.targets.clone()
-    };
-    let target_ref = &targets;
     let results = stream::iter(build_file_jobs(expanded))
         .map(|(index, package, version)| async move {
             let files = cache.get_version_files(&package, &version).await?;
+            let applicable: Vec<TargetEnv> = targets
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    pkg_targets.get(&package).is_none_or(|set| set.contains(i))
+                })
+                .map(|(_, t)| t.clone())
+                .collect();
             Ok::<_, ResolveError>((
                 index,
                 crate::filters::select_files_for_version(
                     &files,
-                    target_ref,
+                    &applicable,
                     params.include_source,
                     params.linux_max_glibc,
                 ),

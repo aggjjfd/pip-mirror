@@ -1,6 +1,6 @@
 use dashmap::DashMap;
-use pep440_rs::Version;
 use type_state_builder::TypeStateBuilder;
+use uv_pep440::Version;
 
 use crate::downloader::{Downloadable, DownloadableItem, PrefetchedFiles};
 use crate::http::HttpClient;

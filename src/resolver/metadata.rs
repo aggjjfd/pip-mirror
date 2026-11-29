@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use pep440_rs::Version;
+use uv_pep440::Version;
 
 use super::metadata_types::{
     MetadataError, PackageIndex, VersionMetadata, collect_files_by_version,
@@ -175,11 +175,23 @@ impl MetadataCache {
             pkg
         );
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
-        let json = self
-            .http
-            .get_json(&url)
-            .await
-            .map_err(|e| map_http_err(e, pkg, None))?;
+        let json = match self.http.get_json(&url).await {
+            Ok(json) => json,
+            // 与 uv 一致：包在索引中不存在（404）不是致命错误，而是"该包没有任何
+            // 可用版本"。这样依赖里误写的包名（如 `requestes`）只会让该依赖解
+            // 不可用，求解器可以继续回溯其它版本。
+            Err(HttpError::Http { status: 404, .. }) => {
+                tracing::debug!(
+                    "包 {} 在索引中不存在（404），视为无可用版本",
+                    pkg
+                );
+                return Ok(PackageIndex {
+                    versions: Vec::new(),
+                    files_by_version: Default::default(),
+                });
+            }
+            Err(e) => return Err(map_http_err(e, pkg, None)),
+        };
 
         let releases = json
             .get("releases")
