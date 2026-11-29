@@ -229,7 +229,11 @@ fn version_response(requires_dist: &[&str]) -> Value {
 }
 
 fn fixture_cache(base_url: &str) -> MetadataCache {
-    MetadataCache::new(test_client(), base_url.to_string(), 8)
+    MetadataCache::new(
+        test_client(),
+        pip_mirror::config::MirrorSpec::Url(base_url.to_string()),
+        8,
+    )
 }
 
 #[tokio::test]
@@ -440,7 +444,7 @@ async fn test_prefilter_skips_incompatible_versions() {
     };
     let base_url = spawn_fixture_server(state).await;
 
-    let base_urls = vec![base_url];
+    let base_urls = vec![pip_mirror::config::MirrorSpec::Url(base_url)];
     let top_packages =
         vec!["demo-macos-only".to_string(), "demo-universal".to_string()];
     let params = PlanParams {
@@ -488,7 +492,9 @@ async fn test_metadata_cache_fetch_json_error_does_not_leak_credentials() {
     let client = HttpClient::builder().with_timeout(5).build().unwrap();
     let cache = MetadataCache::new(
         client,
-        "http://user:pass@127.0.0.1:1".to_string(),
+        pip_mirror::config::MirrorSpec::Url(
+            "http://user:pass@127.0.0.1:1".to_string(),
+        ),
         1,
     );
     let err = cache
@@ -541,7 +547,9 @@ async fn test_metadata_cache_json_error_does_not_leak_credentials() {
     let client = HttpClient::builder().with_timeout(5).build().unwrap();
     let cache = MetadataCache::new(
         client,
-        format!("http://user:pass@127.0.0.1:{port}"),
+        pip_mirror::config::MirrorSpec::Url(format!(
+            "http://user:pass@127.0.0.1:{port}"
+        )),
         1,
     );
     let err = cache
@@ -584,7 +592,7 @@ async fn test_missing_dependency_package_falls_back_to_other_version() {
         ])),
     };
     let base_url = spawn_fixture_server(state).await;
-    let base_urls = vec![base_url];
+    let base_urls = vec![pip_mirror::config::MirrorSpec::Url(base_url)];
     let top_packages = vec!["demo-root".to_string()];
     let params = PlanParams {
         top_packages: &top_packages,

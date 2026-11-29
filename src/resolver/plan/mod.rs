@@ -8,6 +8,7 @@ use futures::{StreamExt, stream};
 use tracing::{debug, info};
 use uv_pep440::Version;
 
+use crate::config::MirrorSpec;
 use crate::downloader::{Downloadable, DownloadableItem, RemoteFile};
 use crate::filters::{ParsedPackageRef, ResolvedFile};
 use crate::http::HttpClient;
@@ -28,7 +29,7 @@ use expand::expand_solved_versions;
 
 pub struct PlanParams<'a> {
     pub top_packages: &'a [String],
-    pub pypi_urls: &'a [String],
+    pub pypi_urls: &'a [MirrorSpec],
     pub top_versions_per_package: usize,
     pub adjacent_versions_per_side: usize,
     pub allow_prerelease: bool,
@@ -79,13 +80,12 @@ fn pkg_refs_to_extras(
 }
 
 fn build_cache(params: &PlanParams<'_>, client: &HttpClient) -> MetadataCache {
-    let base_url = params
+    let primary = params
         .pypi_urls
         .first()
-        .map(String::as_str)
-        .unwrap_or("https://pypi.org")
-        .to_string();
-    MetadataCache::new(client.clone(), base_url, params.metadata_workers)
+        .cloned()
+        .unwrap_or(MirrorSpec::Url("https://pypi.org".to_string()));
+    MetadataCache::new(client.clone(), primary, params.metadata_workers)
 }
 
 fn emit_phase_started(progress: &Option<ProgressHandle>, job_count: usize) {

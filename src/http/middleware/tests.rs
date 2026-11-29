@@ -19,7 +19,7 @@ type Hits = Arc<AtomicUsize>;
 fn mirror_client(mirrors: Vec<String>) -> ClientWithMiddleware {
     let origins = mirrors
         .into_iter()
-        .map(|s| reqwest::Url::parse(&s).unwrap())
+        .map(|s| MirrorTarget::new(reqwest::Url::parse(&s).unwrap()))
         .collect();
     MiddlewareClientBuilder::new(reqwest::Client::new())
         .with(MirrorRetryMiddleware::new(
@@ -153,4 +153,57 @@ fn test_build_path_and_query() {
 fn test_build_path_without_query() {
     let url = Url::parse("https://pypi.org/pypi/pytz/json").unwrap();
     assert_eq!(build_path_and_query(&url), "/pypi/pytz/json");
+}
+
+// ── 镜像轮换与路径模板 ──
+
+#[derive(Clone, Default)]
+struct CountState {
+    hits: Arc<tokio::sync::Mutex<Vec<String>>>,
+}
+
+async fn counting_handler(
+    State(s): State<CountState>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+) -> Json<Value> {
+    s.hits.lock().await.push(uri.to_string());
+    Json(json!({ "ok": true }))
+}
+
+#[tokio::test]
+async fn test_requests_rotate_across_mirrors() {
+    let a = CountState::default();
+    let b = CountState::default();
+    let app_a = Router::new()
+        .route("/pypi/{pkg}/json", get(counting_handler))
+        .with_state(a.clone());
+    let app_b = Router::new()
+        .route("/pypi/{pkg}/json", get(counting_handler))
+        .with_state(b.clone());
+    let (pa, ha) = start_server(app_a).await;
+    let (pb, hb) = start_server(app_b).await;
+
+    let client = mirror_client(vec![
+        format!("http://127.0.0.1:{pa}"),
+        format!("http://127.0.0.1:{pb}"),
+    ]);
+
+    // 连续 4 个请求应平均落在两个镜像上。
+    for _ in 0..4 {
+        client
+            .get(format!("http://127.0.0.1:{pa}/pypi/demo/json"))
+            .send()
+            .await
+            .unwrap();
+    }
+
+    let a_hits = a.hits.lock().await.len();
+    let b_hits = b.hits.lock().await.len();
+    assert_eq!(a_hits + b_hits, 4);
+    assert!(a_hits > 0 && b_hits > 0, "流量应分散到两个镜像");
+
+    ha.abort();
+    hb.abort();
+    let _ = ha.await;
+    let _ = hb.await;
 }

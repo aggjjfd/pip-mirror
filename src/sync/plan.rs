@@ -52,10 +52,12 @@ pub async fn build_top_only_plan(
     version_specs: &std::collections::HashMap<String, Option<String>>,
 ) -> Result<DependencyPlan, ResolveError> {
     let base_url = config
-        .effective_mirrors()
+        .effective_mirror_specs()
         .into_iter()
         .next()
-        .unwrap_or_else(|| "https://pypi.org".to_string());
+        .unwrap_or_else(|| {
+            crate::config::MirrorSpec::Url("https://pypi.org".to_string())
+        });
     let cache =
         MetadataCache::new(client.clone(), base_url, config.metadata_workers);
     let targets =

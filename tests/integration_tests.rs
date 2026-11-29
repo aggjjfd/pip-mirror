@@ -18,6 +18,12 @@ fn pypi_urls() -> [String; 1] {
     ["https://pypi.org".to_string()]
 }
 
+fn mirror_specs() -> Vec<pip_mirror::config::MirrorSpec> {
+    vec![pip_mirror::config::MirrorSpec::Url(
+        "https://pypi.org".to_string(),
+    )]
+}
+
 fn py312_linux_target() -> TargetEnv {
     TargetEnv::test_env("linux", "x86_64", "3.12")
 }
@@ -77,7 +83,7 @@ async fn solve_exact_target(
     let client = HttpClient::builder().build().unwrap();
     let cache = MetadataCache::new(
         client,
-        pypi_urls()[0].clone(),
+        pip_mirror::config::MirrorSpec::Url(pypi_urls()[0].clone()),
         TEST_METADATA_WORKERS,
     );
     let package = bare_name(package_ref);
@@ -162,7 +168,7 @@ async fn test_build_dependency_plan_e2e_smoke() {
     for package in e2e_packages {
         let params = PlanParams {
             top_packages: &[package.to_string()],
-            pypi_urls: &pypi_urls(),
+            pypi_urls: &mirror_specs(),
             top_versions_per_package: 1,
             adjacent_versions_per_side: 0,
             allow_prerelease: false,

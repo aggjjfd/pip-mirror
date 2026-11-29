@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -8,18 +9,25 @@ use reqwest_middleware::{
 };
 use tracing::warn;
 
+use crate::http::mirror_target::{MirrorTarget, is_version_request};
 use crate::http::policy::RetryPolicy;
 use crate::redact::redact_url_for_display;
 
 #[derive(Debug)]
 pub struct MirrorRetryMiddleware {
-    mirrors: Vec<Url>,
+    mirrors: Vec<MirrorTarget>,
     policy: RetryPolicy,
+    /// 轮换起点计数器：每个请求从不同镜像开始，把流量分散到整个镜像池。
+    cursor: AtomicUsize,
 }
 
 impl MirrorRetryMiddleware {
-    pub fn new(mirrors: Vec<Url>, policy: RetryPolicy) -> Self {
-        Self { mirrors, policy }
+    pub fn new(mirrors: Vec<MirrorTarget>, policy: RetryPolicy) -> Self {
+        Self {
+            mirrors,
+            policy,
+            cursor: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -41,7 +49,32 @@ impl Middleware for MirrorRetryMiddleware {
 
 impl MirrorRetryMiddleware {
     fn is_mirror_request(&self, url: &Url) -> bool {
-        self.mirrors.iter().any(|m| m.origin() == url.origin())
+        self.mirrors
+            .iter()
+            .any(|m| m.origin.origin() == url.origin())
+    }
+
+    /// 本次请求可用的镜像（按环序）；版本级请求跳过无该接口的镜像。
+    fn candidates(&self, url: &Url) -> Vec<&MirrorTarget> {
+        let needs_version_metadata = is_version_request(url.path());
+        self.mirrors_from_cursor()
+            .into_iter()
+            .filter(|m| {
+                !needs_version_metadata || m.supports_version_metadata()
+            })
+            .collect()
+    }
+
+    /// 按当前游标起点返回一圈镜像；游标每次前进一格，使请求分散到各镜像。
+    fn mirrors_from_cursor(&self) -> Vec<&MirrorTarget> {
+        if self.mirrors.is_empty() {
+            return Vec::new();
+        }
+        let start =
+            self.cursor.fetch_add(1, Ordering::Relaxed) % self.mirrors.len();
+        (0..self.mirrors.len())
+            .map(|offset| &self.mirrors[(start + offset) % self.mirrors.len()])
+            .collect()
     }
 
     async fn try_mirrors(
@@ -54,7 +87,9 @@ impl MirrorRetryMiddleware {
         let mut attempted_urls: Vec<String> = Vec::new();
         let mut last_status: Option<u16> = None;
 
-        for mirror in &self.mirrors {
+        // 每个请求从镜像池的不同位置开始，使流量在整个池内轮转；
+        // 若该镜像失败，则继续按环序尝试其余镜像，保证故障转移能力不变。
+        for mirror in self.candidates(req.url()) {
             match self
                 .try_one_mirror(mirror, &req, extensions, next.clone())
                 .await
@@ -70,21 +105,12 @@ impl MirrorRetryMiddleware {
             }
         }
 
-        if attempted_urls.is_empty() {
-            return Err(last_error.unwrap_or_else(make_no_mirror_error));
-        }
-
-        Err(MiddlewareError::middleware(
-            MirrorRetryError::AllMirrorsFailed {
-                urls: attempted_urls,
-                last_status,
-            },
-        ))
+        aggregate_failure(attempted_urls, last_error, last_status)
     }
 
     async fn try_one_mirror(
         &self,
-        mirror: &Url,
+        mirror: &MirrorTarget,
         req: &Request,
         extensions: &mut Extensions,
         next: Next<'_>,
@@ -117,13 +143,13 @@ struct OneMirrorFailure {
 
 fn record_mirror_failure(
     failure: OneMirrorFailure,
-    mirror: &Url,
+    mirror: &MirrorTarget,
     attempted_urls: &mut Vec<String>,
     last_error: &mut Option<MiddlewareError>,
 ) {
     warn!(
         "镜像 {} 不可用: {}",
-        redact_url_for_display(mirror.as_str()),
+        redact_url_for_display(mirror.origin.as_str()),
         failure.err
     );
     attempted_urls.push(failure.attempted_url);
@@ -141,7 +167,7 @@ fn update_last_status(err: &MiddlewareError, last_status: &mut Option<u16>) {
 
 fn handle_mirror_failure(
     failure: OneMirrorFailure,
-    mirror: &Url,
+    mirror: &MirrorTarget,
     attempted_urls: &mut Vec<String>,
     last_error: &mut Option<MiddlewareError>,
     last_status: &mut Option<u16>,
@@ -195,7 +221,7 @@ enum AttemptOutcome {
 }
 
 async fn try_mirror(
-    mirror: &Url,
+    mirror: &MirrorTarget,
     attempt_req: &Request,
     extensions: &mut Extensions,
     next: Next<'_>,
@@ -223,14 +249,45 @@ async fn try_mirror(
     )))
 }
 
-fn build_attempt_url(mirror: &Url, original: &Url) -> MiddlewareResult<Url> {
-    let path_and_query = build_path_and_query(original);
-    mirror.join(&path_and_query).map_err(|e| {
-        MiddlewareError::middleware(MirrorError(
-            format!("镜像 URL 拼接失败: {e}"),
-            None,
-        ))
-    })
+/// 汇总全部镜像失败后的错误。
+fn aggregate_failure(
+    attempted_urls: Vec<String>,
+    last_error: Option<MiddlewareError>,
+    last_status: Option<u16>,
+) -> MiddlewareResult<Response> {
+    if attempted_urls.is_empty() {
+        return Err(last_error.unwrap_or_else(make_no_mirror_error));
+    }
+    Err(MiddlewareError::middleware(
+        MirrorRetryError::AllMirrorsFailed {
+            urls: attempted_urls,
+            last_status,
+        },
+    ))
+}
+
+fn build_attempt_url(
+    mirror: &MirrorTarget,
+    original: &Url,
+) -> MiddlewareResult<Url> {
+    let path_and_query = match mirror.rewrite_package_path(original.path()) {
+        Some(path) => match original.query() {
+            Some(q) => format!("{path}?{q}"),
+            None => path,
+        },
+        None => build_path_and_query(original),
+    };
+    // 不能用 `Url::join`：它会把镜像自带的路径前缀（如 `/pypi`）整体替换掉。
+    // 这里保留镜像的 path 前缀，只追加请求路径。
+    let mut url = mirror.origin.clone();
+    let base_path = mirror.origin.path().trim_end_matches('/');
+    let (req_path, req_query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path_and_query.as_str(), None),
+    };
+    url.set_path(&format!("{base_path}{req_path}"));
+    url.set_query(req_query);
+    Ok(url)
 }
 
 fn clone_request_with_url(
@@ -248,7 +305,7 @@ fn clone_request_with_url(
 }
 
 async fn evaluate_attempt(
-    mirror: &Url,
+    mirror: &MirrorTarget,
     attempt: usize,
     result: MiddlewareResult<Response>,
     policy: &RetryPolicy,
@@ -260,7 +317,7 @@ async fn evaluate_attempt(
 }
 
 async fn evaluate_response(
-    mirror: &Url,
+    mirror: &MirrorTarget,
     attempt: usize,
     resp: Response,
     policy: &RetryPolicy,
@@ -271,7 +328,7 @@ async fn evaluate_response(
     if should_retry_status(resp.status(), attempt, policy) {
         warn!(
             "镜像 {} 返回 {}，准备重试",
-            redact_url_for_display(mirror.as_str()),
+            redact_url_for_display(mirror.origin.as_str()),
             resp.status()
         );
         sleep_before_retry(policy.backoff_ms).await;
@@ -280,7 +337,7 @@ async fn evaluate_response(
     AttemptOutcome::Fail(MiddlewareError::middleware(MirrorError(
         format!(
             "镜像 {} 返回 {}",
-            redact_url_for_display(mirror.as_str()),
+            redact_url_for_display(mirror.origin.as_str()),
             resp.status()
         ),
         Some(resp.status().as_u16()),
@@ -296,7 +353,7 @@ fn should_retry_status(
 }
 
 async fn evaluate_error(
-    mirror: &Url,
+    mirror: &MirrorTarget,
     attempt: usize,
     err: MiddlewareError,
     policy: &RetryPolicy,
@@ -304,7 +361,7 @@ async fn evaluate_error(
     if should_retry_error(&err, attempt, policy) {
         warn!(
             "镜像 {} 请求失败: {err}，准备重试",
-            redact_url_for_display(mirror.as_str())
+            redact_url_for_display(mirror.origin.as_str())
         );
         sleep_before_retry(policy.backoff_ms).await;
         return AttemptOutcome::Retry;

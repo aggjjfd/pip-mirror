@@ -83,9 +83,10 @@ async fn build_plan(
         )
         .await;
     }
+    let mirror_specs = config.effective_mirror_specs();
     let params = PlanParams {
         top_packages: name_pkgs,
-        pypi_urls: &config.effective_mirrors(),
+        pypi_urls: &mirror_specs,
         top_versions_per_package: config.top_versions_per_package,
         adjacent_versions_per_side: config.adjacent_versions_per_side,
         allow_prerelease: config.allow_prerelease,

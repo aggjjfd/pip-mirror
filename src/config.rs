@@ -63,6 +63,129 @@ pub struct UvEmbedConfig {
     pub version: Option<String>,
 }
 
+/// 单个镜像源的配置。
+///
+/// TOML 里既接受简单的字符串写法（`"https://pypi.org"`），也接受带路径模板的表写法：
+///
+/// ```toml
+/// pypi_urls = [
+///     "https://pypi.org",
+///     { url = "https://mirrors.ustc.edu.cn/pypi", json_path = "/json/{}" },
+///     { url = "https://mirrors.aliyun.com/pypi", json_path = "/web/json/{}" },
+/// ]
+/// ```
+///
+/// `json_path` 里的 `{}` 会被替换为包名；省略时使用 PyPI 官方格式 `/pypi/{}/json`。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum MirrorSpec {
+    Url(String),
+    Detailed(MirrorDetail),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorDetail {
+    pub url: String,
+    /// 包索引 JSON 路径模板，`{}` 替换为包名。
+    #[serde(default)]
+    pub json_path: Option<String>,
+}
+
+impl MirrorSpec {
+    pub fn url(&self) -> &str {
+        match self {
+            MirrorSpec::Url(u) => u,
+            MirrorSpec::Detailed(d) => &d.url,
+        }
+    }
+
+    /// 路径模板（若配置了）。
+    pub fn json_path(&self) -> Option<&str> {
+        match self {
+            MirrorSpec::Url(_) => None,
+            MirrorSpec::Detailed(d) => d.json_path.as_deref(),
+        }
+    }
+
+    /// 包索引 URL。模板缺失时按 PyPI 官方格式拼接。
+    pub fn package_index_url(&self, package: &str) -> String {
+        self.render(&[package], "pypi/{}/json")
+    }
+
+    /// 版本元数据 URL。模板缺失时按 PyPI 官方格式拼接。
+    pub fn version_json_url(&self, package: &str, version: &str) -> String {
+        self.render(&[package, version], "pypi/{}/{}/json")
+    }
+
+    /// 按顺序把 `args` 填入模板里的每个 `{}`。
+    ///
+    /// 自定义模板（如 `/json/{}`）通常只有包名占位；多余的参数会被忽略，
+    /// 未被填充的 `{}` 保持原样，便于尽早暴露配置错误。
+    fn render(&self, args: &[&str], default_suffix: &str) -> String {
+        let base = self.url().trim_end_matches('/');
+        let filled = fill_template(self.template(default_suffix), args);
+
+        // 模板统一以 `/` 开头，避免与 base 拼接出双斜杠。
+        if filled.starts_with('/') {
+            format!("{base}{filled}")
+        } else {
+            format!("{base}/{filled}")
+        }
+    }
+
+    /// 取自定义模板，缺省时用官方格式。
+    fn template<'a>(&'a self, default_suffix: &'a str) -> &'a str {
+        match self {
+            MirrorSpec::Detailed(d) => d.json_path.as_deref(),
+            MirrorSpec::Url(_) => None,
+        }
+        .unwrap_or(default_suffix)
+    }
+}
+
+/// 归一化后去重追加镜像；空 URL 直接忽略。
+fn push_unique(
+    specs: &mut Vec<MirrorSpec>,
+    seen: &mut Vec<String>,
+    spec: MirrorSpec,
+) {
+    let url = spec.url().trim_end_matches('/').to_string();
+    if url.is_empty() || seen.contains(&url) {
+        return;
+    }
+    seen.push(url);
+    specs.push(spec);
+}
+
+/// 按顺序把 `args` 填入模板里的每个 `{}`；多余参数忽略，未填的占位符保持原样。
+fn fill_template(template: &str, args: &[&str]) -> String {
+    let mut filled = String::with_capacity(template.len() + 32);
+    let mut rest = template;
+    for arg in args {
+        let Some((head, tail)) = rest.split_once("{}") else {
+            break;
+        };
+        filled.push_str(head);
+        filled.push_str(arg);
+        rest = tail;
+    }
+    filled.push_str(rest);
+    filled
+}
+
+impl From<String> for MirrorSpec {
+    fn from(value: String) -> Self {
+        MirrorSpec::Url(value)
+    }
+}
+
+impl From<&str> for MirrorSpec {
+    fn from(value: &str) -> Self {
+        MirrorSpec::Url(value.to_string())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -75,7 +198,7 @@ pub struct Config {
     #[serde(default)]
     pub pypi_url: String,
     #[serde(default)]
-    pub pypi_urls: Vec<String>,
+    pub pypi_urls: Vec<MirrorSpec>,
     #[serde(default = "default_index_url")]
     pub index_url: String,
     #[serde(default = "default_include_source")]
@@ -234,22 +357,32 @@ fn try_default_toml() -> Result<Option<Config>, Box<dyn std::error::Error>> {
 }
 
 impl Config {
-    pub fn effective_mirrors(&self) -> Vec<String> {
-        let mut mirrors = Vec::new();
+    /// 生效的镜像池（去重，保证非空）。
+    pub fn effective_mirror_specs(&self) -> Vec<MirrorSpec> {
+        let mut specs: Vec<MirrorSpec> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
         if !self.pypi_url.is_empty() {
-            mirrors.push(self.pypi_url.clone());
+            push_unique(
+                &mut specs,
+                &mut seen,
+                MirrorSpec::Url(self.pypi_url.clone()),
+            );
         }
-        let extras: Vec<String> = self
-            .pypi_urls
+        for spec in &self.pypi_urls {
+            push_unique(&mut specs, &mut seen, spec.clone());
+        }
+        if specs.is_empty() {
+            specs.push(MirrorSpec::Url(default_pypi_url()));
+        }
+        specs
+    }
+
+    /// 生效的镜像 URL 列表（丢弃路径模板，仅用于展示与校验）。
+    pub fn effective_mirrors(&self) -> Vec<String> {
+        self.effective_mirror_specs()
             .iter()
-            .filter(|u| !u.is_empty() && !mirrors.contains(u))
-            .cloned()
-            .collect();
-        mirrors.extend(extras);
-        if mirrors.is_empty() {
-            mirrors.push(default_pypi_url());
-        }
-        mirrors
+            .map(|s| s.url().to_string())
+            .collect()
     }
 
     pub fn load(
@@ -317,7 +450,10 @@ mod tests {
     fn test_effective_mirrors_combined_and_deduped() {
         let config = Config {
             pypi_url: "https://a.com".into(),
-            pypi_urls: vec!["https://a.com".into(), "https://b.com".into()],
+            pypi_urls: vec![
+                MirrorSpec::Url("https://a.com".into()),
+                MirrorSpec::Url("https://b.com".into()),
+            ],
             ..Config::default()
         };
         assert_eq!(

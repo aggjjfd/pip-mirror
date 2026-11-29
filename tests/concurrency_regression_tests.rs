@@ -207,7 +207,11 @@ fn test_client() -> HttpClient {
 }
 
 fn metadata_cache(base_url: &str) -> MetadataCache {
-    MetadataCache::new(test_client(), base_url.to_string(), 8)
+    MetadataCache::new(
+        test_client(),
+        pip_mirror::config::MirrorSpec::Url(base_url.to_string()),
+        8,
+    )
 }
 
 #[tokio::test]
@@ -232,7 +236,7 @@ async fn test_build_dependency_plan_fetches_metadata_concurrently() {
         ])),
     };
     let base_url = spawn_metadata_server(state).await;
-    let base_urls = vec![base_url];
+    let base_urls = vec![pip_mirror::config::MirrorSpec::Url(base_url)];
     let top_packages = vec!["demo-a".to_string(), "demo-b".to_string()];
     let params = PlanParams {
         top_packages: &top_packages,

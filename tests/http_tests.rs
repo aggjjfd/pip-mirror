@@ -41,7 +41,9 @@ async fn test_single_mirror_500_then_retry_success() {
     let (port, handle) = start_server(app).await;
 
     let client = HttpClient::builder()
-        .with_mirrors(vec![format!("http://127.0.0.1:{port}")])
+        .with_mirrors(vec![pip_mirror::config::MirrorSpec::Url(format!(
+            "http://127.0.0.1:{port}"
+        ))])
         .unwrap()
         .build()
         .unwrap();
@@ -86,8 +88,12 @@ async fn test_multi_mirror_failover() {
 
     let client = HttpClient::builder()
         .with_mirrors(vec![
-            format!("http://127.0.0.1:{down_port}"),
-            format!("http://127.0.0.1:{ok_port}"),
+            pip_mirror::config::MirrorSpec::Url(format!(
+                "http://127.0.0.1:{down_port}"
+            )),
+            pip_mirror::config::MirrorSpec::Url(format!(
+                "http://127.0.0.1:{ok_port}"
+            )),
         ])
         .unwrap()
         .build()
@@ -129,7 +135,9 @@ async fn test_non_mirror_origin_url_not_rewritten() {
 
     // 配置一个镜像，但请求发往另一个主机；不应被重写。
     let client = HttpClient::builder()
-        .with_mirrors(vec!["https://example-mirror.example.com".to_string()])
+        .with_mirrors(vec![pip_mirror::config::MirrorSpec::Url(
+            "https://example-mirror.example.com".to_string(),
+        )])
         .unwrap()
         .build()
         .unwrap();

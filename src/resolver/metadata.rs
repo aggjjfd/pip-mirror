@@ -67,7 +67,7 @@ fn map_http_err(
 /// Shared cache for package and version metadata, with in-flight deduplication.
 pub struct MetadataCache {
     http: HttpClient,
-    base_url: String,
+    primary: crate::config::MirrorSpec,
     sem: tokio::sync::Semaphore,
     package_index: DashMap<String, InFlight<PackageIndex>>,
     version_metadata: DashMap<(String, Version), InFlight<VersionMetadata>>,
@@ -80,12 +80,12 @@ pub struct MetadataCache {
 impl MetadataCache {
     pub fn new(
         client: HttpClient,
-        base_url: String,
+        primary: crate::config::MirrorSpec,
         metadata_workers: usize,
     ) -> Self {
         Self {
             http: client,
-            base_url,
+            primary,
             sem: tokio::sync::Semaphore::new(metadata_workers),
             package_index: DashMap::new(),
             version_metadata: DashMap::new(),
@@ -169,11 +169,7 @@ impl MetadataCache {
         &self,
         pkg: &str,
     ) -> Result<PackageIndex, MetadataError> {
-        let url = format!(
-            "{}/pypi/{}/json",
-            self.base_url.trim_end_matches('/'),
-            pkg
-        );
+        let url = self.primary.package_index_url(pkg);
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
         let json = match self.http.get_json(&url).await {
             Ok(json) => json,
@@ -219,12 +215,7 @@ impl MetadataCache {
         ver: &Version,
     ) -> Result<VersionMetadata, MetadataError> {
         let ver_str = ver.to_string();
-        let url = format!(
-            "{}/pypi/{}/{}/json",
-            self.base_url.trim_end_matches('/'),
-            pkg,
-            ver_str
-        );
+        let url = self.primary.version_json_url(pkg, &ver_str);
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
         let json = self
             .http
@@ -285,12 +276,7 @@ impl MetadataCache {
         ver: &Version,
     ) -> Result<super::build_requires::BuildRequiresProbe, MetadataError> {
         let ver_str = ver.to_string();
-        let url = format!(
-            "{}/pypi/{}/{}/json",
-            self.base_url.trim_end_matches('/'),
-            pkg,
-            ver_str
-        );
+        let url = self.primary.version_json_url(pkg, &ver_str);
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
         let json = self
             .http

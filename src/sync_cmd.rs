@@ -63,7 +63,7 @@ fn build_sync_client(
 ) -> Result<crate::http::HttpClient, Box<dyn std::error::Error>> {
     Ok(crate::http::HttpClient::builder()
         .with_timeout(300)
-        .with_mirrors(config.effective_mirrors())?
+        .with_mirrors(config.effective_mirror_specs())?
         .build()?)
 }
 

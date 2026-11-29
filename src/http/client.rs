@@ -12,6 +12,7 @@ use url::Url;
 
 use crate::http::error::HttpError;
 use crate::http::middleware::{MirrorRetryError, MirrorRetryMiddleware};
+use crate::http::mirror_target::MirrorTarget;
 use crate::http::policy::RetryPolicy;
 use crate::redact::redact_url_for_display;
 
@@ -39,7 +40,7 @@ impl std::error::Error for HttpClientError {}
 
 /// 构建 [`HttpClient`] 的配置器。
 pub struct HttpClientBuilder {
-    mirrors: Vec<Url>,
+    mirrors: Vec<MirrorTarget>,
     timeout_secs: u64,
     policy: RetryPolicy,
 }
@@ -57,9 +58,9 @@ impl HttpClientBuilder {
     /// 配置镜像列表；会校验每个 URL 是否可解析。
     pub fn with_mirrors(
         mut self,
-        mirrors: Vec<String>,
+        mirrors: Vec<crate::config::MirrorSpec>,
     ) -> Result<Self, HttpClientError> {
-        self.mirrors = parse_mirror_urls(&mirrors)?;
+        self.mirrors = parse_mirror_targets(&mirrors)?;
         Ok(self)
     }
 
@@ -78,6 +79,8 @@ impl HttpClientBuilder {
     /// 构建 [`HttpClient`]。
     pub fn build(self) -> Result<HttpClient, HttpClientError> {
         let inner = reqwest::Client::builder()
+            // 部分镜像（如阿里云）会拒绝空的 User-Agent，显式声明以兼容。
+            .user_agent(concat!("pip-mirror/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(self.timeout_secs))
             .build()
             .map_err(HttpClientError::Build)?;
@@ -102,15 +105,21 @@ impl Default for HttpClientBuilder {
     }
 }
 
-fn parse_mirror_urls(mirrors: &[String]) -> Result<Vec<Url>, HttpClientError> {
+fn parse_mirror_targets(
+    mirrors: &[crate::config::MirrorSpec],
+) -> Result<Vec<MirrorTarget>, HttpClientError> {
     mirrors
         .iter()
-        .map(|s| {
-            Url::parse(s).map_err(|e| {
+        .map(|spec| {
+            let url = Url::parse(spec.url()).map_err(|e| {
                 HttpClientError::InvalidMirror(format!(
                     "{}: {e}",
-                    redact_url_for_display(s)
+                    redact_url_for_display(spec.url())
                 ))
+            })?;
+            Ok(MirrorTarget {
+                origin: url,
+                json_path: spec.json_path().map(str::to_string),
             })
         })
         .collect()
