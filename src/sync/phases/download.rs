@@ -133,10 +133,19 @@ fn filter_prefetched_for_pending(
 }
 
 fn log_dry_run(pending: &[DownloadableItem]) {
+    let total_bytes: u64 = pending.iter().filter_map(|fi| fi.size()).sum();
+    let sized = pending.iter().filter(|fi| fi.size().is_some()).count();
     info!(
-        "Dry-run 依赖解析完成，待下载文件清单（{} 个）：",
-        pending.len()
+        "Dry-run 依赖解析完成，待下载文件清单（{} 个，{}）：",
+        pending.len(),
+        format_bytes(total_bytes)
     );
+    if sized < pending.len() {
+        info!(
+            "  注意：{} 个文件缺少大小信息，总体积为部分统计",
+            pending.len() - sized
+        );
+    }
     for fi in pending {
         info!(
             "  {}  {}  {}",
@@ -144,5 +153,36 @@ fn log_dry_run(pending: &[DownloadableItem]) {
             fi.version(),
             fi.filename()
         );
+    }
+}
+
+/// 人类可读的字节数。
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_bytes;
+
+    #[test]
+    fn test_format_bytes_units() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(1023), "1023 B");
+        assert_eq!(format_bytes(1024), "1.0 KiB");
+        assert_eq!(format_bytes(1536), "1.5 KiB");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 MiB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
     }
 }

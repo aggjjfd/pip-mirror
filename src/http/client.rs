@@ -286,12 +286,20 @@ async fn check_body_ready(
     Ok(bytes.to_vec())
 }
 
-/// 响应体读取阶段是否值得重试：只对超时与连接错误重试。
+/// 响应体读取阶段是否值得重试：超时、连接失败与「所有镜像均不可用」都重试。
+///
+/// `AllMirrorsFailed` 通常意味着这一轮所有镜像都遇到网络层问题（如瞬时 DNS 抖动），
+/// 与单次超时同性质，值得整体再试一次。
 ///
 /// HTTP 状态码错误（如 404/500）不在此处重试——它们已由镜像中间件按策略处理，
 /// 且保持原样向上返回，便于调用方区分「不存在」与「网络抖动」。
 fn is_body_retryable(err: &HttpError) -> bool {
-    matches!(err, HttpError::Timeout | HttpError::Connect)
+    matches!(
+        err,
+        HttpError::Timeout
+            | HttpError::Connect
+            | HttpError::AllMirrorsFailed { .. }
+    )
 }
 
 fn check_success_status(
@@ -380,4 +388,33 @@ async fn retry_body(
         client.backoff_before_retry(url, &last).await;
     }
     Err(last)
+}
+
+#[cfg(test)]
+mod retry_error_tests {
+    use super::*;
+
+    #[test]
+    fn test_network_errors_are_retryable() {
+        assert!(is_body_retryable(&HttpError::Timeout));
+        assert!(is_body_retryable(&HttpError::Connect));
+        assert!(is_body_retryable(&HttpError::AllMirrorsFailed {
+            urls: vec!["https://pypi.org".to_string()],
+        }));
+    }
+
+    #[test]
+    fn test_http_status_errors_are_not_retryable() {
+        // 404/500 等状态码错误由镜像中间件处理，此处不应重试，
+        // 以便调用方区分「包不存在」与「网络抖动」。
+        for status in [400, 404, 429, 500, 503] {
+            assert!(
+                !is_body_retryable(&HttpError::Http {
+                    status,
+                    url: "https://pypi.org".to_string(),
+                }),
+                "status {status} should not be retried here"
+            );
+        }
+    }
 }
