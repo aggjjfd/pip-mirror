@@ -171,10 +171,7 @@ impl HttpClient {
         url: &str,
         attempt: usize,
     ) -> Result<std::ops::ControlFlow<Value, ()>, HttpError> {
-        let resp = self.send_get(url).await?;
-        check_success_status(url, resp.status())?;
-        let bytes =
-            resp.bytes().await.map_err(|e| map_reqwest_error(url, e))?;
+        let bytes = self.fetch_body_with_retry(url).await?;
 
         let parsed = serde_json::from_slice::<Value>(&bytes);
         if should_retry_json_error(&parsed, attempt, &self.policy) {
@@ -191,23 +188,54 @@ impl HttpClient {
         })
     }
 
+    /// 读取完整响应体，并对**响应体读取阶段**的超时/连接错误重试。
+    ///
+    /// 镜像切换发生在 `MirrorRetryMiddleware` 内，只覆盖到「收到响应头」为止；
+    /// 响应体流式读取发生在其外层，此处的抖动若不重试会让单次超时中止整次同步。
+    async fn fetch_body_with_retry(
+        &self,
+        url: &str,
+    ) -> Result<Vec<u8>, HttpError> {
+        retry_body(self, url).await
+    }
+
+    /// 单次获取完整响应体。
+    async fn fetch_body_once(&self, url: &str) -> Result<Vec<u8>, HttpError> {
+        let resp = self.send_get(url).await?;
+        check_body_ready(url, resp).await
+    }
+
+    fn should_retry_body(&self, err: &HttpError, attempt: usize) -> bool {
+        is_body_retryable(err) && attempt + 1 < self.policy.max_attempts
+    }
+
+    async fn backoff_before_retry(&self, url: &str, err: &HttpError) {
+        tracing::warn!(
+            "读取 {} 响应体失败: {err}，准备重试",
+            crate::redact::redact_url_for_display(url)
+        );
+        tokio::time::sleep(Duration::from_millis(self.policy.backoff_ms)).await;
+    }
+
     /// 发送 GET 请求并读取完整响应体为字节。
     pub async fn get_bytes(&self, url: &str) -> Result<Vec<u8>, HttpError> {
-        let resp = self.send_get(url).await?;
-        check_success_status(url, resp.status())?;
-        let bytes =
-            resp.bytes().await.map_err(|e| map_reqwest_error(url, e))?;
-        Ok(bytes.to_vec())
+        self.fetch_body_with_retry(url).await
     }
 
     /// 发送 GET 请求并读取完整响应体为文本。
     pub async fn get_text(&self, url: &str) -> Result<String, HttpError> {
-        let resp = self.send_get(url).await?;
-        check_success_status(url, resp.status())?;
-        resp.text().await.map_err(|e| map_reqwest_error(url, e))
+        let bytes = self.fetch_body_with_retry(url).await?;
+        String::from_utf8(bytes).map_err(|err| HttpError::Json {
+            url: url.to_string(),
+            source: format!("响应不是合法 UTF-8: {err}"),
+        })
     }
 
     /// 发送 GET 请求并返回响应流，同时提供声明的 Content-Length（如有）。
+    ///
+    /// 注意：重试只覆盖到「拿到响应头」为止（由镜像中间件负责）。流式读取阶段的
+    /// 错误会原样透传给调用方，因为重试意味着整个下载从头开始，需要由调用方
+    /// 按业务语义决定是否值得。
     pub async fn get_stream(
         &self,
         url: &str,
@@ -246,6 +274,24 @@ fn should_retry_json_error(
                 && (policy.retry_on_body_error)(err)
         }
     }
+}
+
+/// 校验状态码并读取完整响应体。
+async fn check_body_ready(
+    url: &str,
+    resp: Response,
+) -> Result<Vec<u8>, HttpError> {
+    check_success_status(url, resp.status())?;
+    let bytes = resp.bytes().await.map_err(|e| map_reqwest_error(url, e))?;
+    Ok(bytes.to_vec())
+}
+
+/// 响应体读取阶段是否值得重试：只对超时与连接错误重试。
+///
+/// HTTP 状态码错误（如 404/500）不在此处重试——它们已由镜像中间件按策略处理，
+/// 且保持原样向上返回，便于调用方区分「不存在」与「网络抖动」。
+fn is_body_retryable(err: &HttpError) -> bool {
+    matches!(err, HttpError::Timeout | HttpError::Connect)
 }
 
 fn check_success_status(
@@ -295,7 +341,8 @@ fn map_mirror_retry_error(url: &str, err: &anyhow::Error) -> HttpError {
 fn map_reqwest_error(url: &str, err: reqwest::Error) -> HttpError {
     if err.is_timeout() {
         HttpError::Timeout
-    } else if err.is_connect() {
+    } else if err.is_connect() || err.is_body() || err.is_decode() {
+        // 连接失败，或响应体读取/解码中途失败，都属于可重试的网络层错误。
         HttpError::Connect
     } else if let Some(status) = err.status() {
         HttpError::Http {
@@ -308,4 +355,29 @@ fn map_reqwest_error(url: &str, err: reqwest::Error) -> HttpError {
             url: url.to_string(),
         }
     }
+}
+
+/// 响应体读取的重试循环。
+///
+/// 放在 `impl` 之外：clippy 的 `excessive_nesting` 会把 `impl` 内 `async fn` 的
+/// `for` + `if` 组合计为超过阈值，自由函数不受该限制影响。
+async fn retry_body(
+    client: &HttpClient,
+    url: &str,
+) -> Result<Vec<u8>, HttpError> {
+    let mut last = HttpError::RetryExhausted {
+        url: url.to_string(),
+    };
+    for attempt in 0..client.policy.max_attempts {
+        let outcome = client.fetch_body_once(url).await;
+        if outcome.is_ok() {
+            return outcome;
+        }
+        last = outcome.err().unwrap_or_else(|| last.clone());
+        if !client.should_retry_body(&last, attempt) {
+            return Err(last);
+        }
+        client.backoff_before_retry(url, &last).await;
+    }
+    Err(last)
 }

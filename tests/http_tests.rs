@@ -212,3 +212,70 @@ async fn test_json_decode_error_wrapped_as_http_error_json() {
     handle.abort();
     let _ = handle.await;
 }
+
+/// 响应体阶段的可重试错误应被重试，而不是直接中止。
+///
+/// 复现方式：服务端第一次在写完响应头后直接断开（客户端读取响应体时出错），
+/// 第二次正常返回。旧实现会在第一次就失败。
+/// 首次声明长度后提前断开，之后正常返回；用于验证响应体读取重试。
+async fn serve_flaky_body(
+    listener: tokio::net::TcpListener,
+    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    while let Ok((socket, _)) = listener.accept().await {
+        tokio::spawn(handle_flaky_body(socket, std::sync::Arc::clone(&hits)));
+    }
+}
+
+async fn handle_flaky_body(
+    mut socket: tokio::net::TcpStream,
+    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf = [0u8; 1024];
+    let _ = socket.read(&mut buf).await;
+    let body = b"hello-body";
+    let n = hits.fetch_add(1, Ordering::SeqCst);
+    let head = if n == 0 {
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n".to_vec()
+    } else {
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len())
+            .into_bytes()
+    };
+    let _ = socket.write_all(&head).await;
+    if n > 0 {
+        let _ = socket.write_all(body).await;
+    }
+    let _ = socket.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_body_read_error_is_retried() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(serve_flaky_body(listener, Arc::clone(&hits)));
+
+    let client = HttpClient::builder()
+        .with_mirrors(vec![pip_mirror::config::MirrorSpec::Url(format!(
+            "http://127.0.0.1:{}",
+            addr.port()
+        ))])
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let bytes = client
+        .get_bytes(&format!("http://127.0.0.1:{}/pypi/demo/json", addr.port()))
+        .await
+        .expect("body read failure should be retried");
+    assert_eq!(bytes, b"hello-body");
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "should retry exactly once");
+}
