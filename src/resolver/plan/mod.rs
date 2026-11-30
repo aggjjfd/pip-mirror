@@ -80,11 +80,8 @@ fn pkg_refs_to_extras(
 }
 
 fn build_cache(params: &PlanParams<'_>, client: &HttpClient) -> MetadataCache {
-    let primary = params
-        .pypi_urls
-        .first()
-        .cloned()
-        .unwrap_or(MirrorSpec::Url("https://pypi.org".to_string()));
+    let primary =
+        crate::config::mirror::pick_version_metadata_mirror(params.pypi_urls);
     MetadataCache::new(client.clone(), primary, params.metadata_workers)
 }
 

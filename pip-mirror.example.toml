@@ -238,6 +238,7 @@ incremental_dir = "./incremental"
 #
 # 注意：只有 pypi.org 有版本级接口 /pypi/{name}/{version}/json，
 # 其余镜像只有包级索引，故版本级请求会自动只走官方源。
+# 镜像若也提供版本级接口，用 version_json_path 声明模板（{} 依次为包名、版本号）。
 pypi_urls = [
     "https://pypi.org",
     { url = "https://mirrors.cloud.tencent.com/pypi", json_path = "/pypi/{}/json" },

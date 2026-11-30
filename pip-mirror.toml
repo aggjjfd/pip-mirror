@@ -434,6 +434,10 @@ incremental_dir = "./incremental"
 # 其余镜像只有包级索引，因此版本级元数据请求会自动只走官方源，
 # 轮换分摊只作用于包级索引查询。这是上游接口能力的限制，非配置问题。
 #
+# 若某个镜像后来也提供了版本级接口，用 version_json_path 显式声明模板
+# （第一个 {} 是包名，第二个是版本号）即可让它参与版本级请求：
+#   { url = "...", json_path = "/json/{}", version_json_path = "/json/{}/{}/json" }
+#
 # 未启用：清华、北外、南大 —— 版本滞后一年以上（openai 1.40 vs 3.60、vllm 0.5 vs 0.34）
 pypi_urls = [
     "https://pypi.org",

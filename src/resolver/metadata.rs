@@ -215,7 +215,12 @@ impl MetadataCache {
         ver: &Version,
     ) -> Result<VersionMetadata, MetadataError> {
         let ver_str = ver.to_string();
-        let url = self.primary.version_json_url(pkg, &ver_str);
+        let Some(url) = self.primary.version_json_url(pkg, &ver_str) else {
+            return Err(MetadataError::NoVersionMetadataMirror {
+                package: pkg.to_string(),
+                version: ver_str,
+            });
+        };
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
         let json = match self.http.get_json(&url).await {
             Ok(json) => json,
@@ -284,7 +289,12 @@ impl MetadataCache {
         ver: &Version,
     ) -> Result<super::build_requires::BuildRequiresProbe, MetadataError> {
         let ver_str = ver.to_string();
-        let url = self.primary.version_json_url(pkg, &ver_str);
+        let Some(url) = self.primary.version_json_url(pkg, &ver_str) else {
+            return Err(MetadataError::NoVersionMetadataMirror {
+                package: pkg.to_string(),
+                version: ver_str,
+            });
+        };
         let _permit = self.sem.acquire().await.expect("semaphore not closed");
         let json = match self.http.get_json(&url).await {
             Ok(json) => json,

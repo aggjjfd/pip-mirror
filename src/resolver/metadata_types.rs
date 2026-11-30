@@ -46,6 +46,12 @@ pub enum MetadataError {
         package: String,
         version: String,
     },
+    /// 镜像池里没有任何镜像声明版本级元数据接口（`version_json_path`）。
+    /// 这是配置问题，必须显式报错——静默降级会让依赖解析结果悄悄变差。
+    NoVersionMetadataMirror {
+        package: String,
+        version: String,
+    },
 }
 
 fn fmt_http_err(
@@ -107,6 +113,13 @@ impl std::fmt::Display for MetadataError {
             ),
             MetadataError::VersionNotFound { package, version } => {
                 write!(f, "{}@{} 在索引中不存在（404）", package, version)
+            }
+            MetadataError::NoVersionMetadataMirror { package, version } => {
+                write!(
+                    f,
+                    "{}@{} 需要版本级元数据接口，但镜像池中没有镜像配置 version_json_path",
+                    package, version
+                )
             }
         }
     }
