@@ -147,11 +147,17 @@ fn log_dry_run(pending: &[DownloadableItem]) {
         );
     }
     for fi in pending {
+        let size = match fi.size() {
+            Some(bytes) => format_bytes(bytes),
+            None => "?".to_string(),
+        };
+        // 体积放在最后，便于按列排序或直接 awk 求和。
         info!(
-            "  {}  {}  {}",
+            "  {}  {}  {}  {}",
             fi.package_name(),
             fi.version(),
-            fi.filename()
+            fi.filename(),
+            size
         );
     }
 }
