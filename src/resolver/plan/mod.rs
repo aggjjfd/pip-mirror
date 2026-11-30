@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -151,9 +151,9 @@ async fn build_plan_from_solutions(
     params: &PlanParams<'_>,
     cache: &MetadataCache,
     top_versions: &HashMap<String, Vec<Version>>,
-    all_solutions: &[SolveResult],
+    all_solutions: &[(Arc<TargetEnv>, SolveResult)],
 ) -> Result<DependencyPlan, ResolveError> {
-    let expanded = expand_solved_versions(
+    let mut expanded = expand_solved_versions(
         all_solutions,
         cache,
         params.adjacent_versions_per_side,
@@ -161,14 +161,10 @@ async fn build_plan_from_solutions(
         params.metadata_workers,
     )
     .await?;
-    merge_top_versions(&expanded, top_versions);
+    merge_top_versions(&mut expanded, top_versions);
     let targets = effective_targets(params);
-    let pkg_targets =
-        super::pubgrub::collect_pkg_targets(params.top_packages, &targets)
-            .map_err(ResolveError::Config)?;
     let planned_files =
-        collect_planned_files(params, cache, &expanded, &pkg_targets, &targets)
-            .await?;
+        collect_planned_files(params, cache, &expanded, &targets).await?;
     let prefetched_files = super::build_requires::collect_prefetched_sdists(
         cache,
         &planned_files,
@@ -179,8 +175,24 @@ async fn build_plan_from_solutions(
     Ok(DependencyPlan {
         planned_files,
         prefetched_files,
-        solved_versions: expanded,
+        solved_versions: merge_expanded(&expanded),
     })
+}
+
+/// 把按 target 分层的版本表压回单一映射（供依赖图谱展示使用）。
+fn merge_expanded(
+    expanded: &BTreeMap<String, DashMap<String, Vec<Version>>>,
+) -> DashMap<String, Vec<Version>> {
+    let merged: DashMap<String, Vec<Version>> = DashMap::new();
+    for per_target in expanded.values() {
+        for entry in per_target {
+            let mut slot = merged.entry(entry.key().clone()).or_default();
+            slot.extend(entry.value().iter().cloned());
+            slot.sort_by(|a, b| b.cmp(a));
+            slot.dedup();
+        }
+    }
+    merged
 }
 
 pub(crate) fn select_top_versions(
@@ -251,42 +263,41 @@ async fn collect_top_versions(
 }
 
 fn merge_top_versions(
-    expanded: &DashMap<String, Vec<Version>>,
+    expanded: &mut BTreeMap<String, DashMap<String, Vec<Version>>>,
     top_versions: &HashMap<String, Vec<Version>>,
 ) {
     for (pkg, versions) in top_versions {
-        let mut entry = expanded.entry(pkg.clone()).or_default();
-        for version in versions {
-            entry.push(version.clone());
+        for per_target in expanded.values_mut() {
+            merge_into_target(per_target, pkg, versions);
         }
-        entry.sort_by(|a, b| b.cmp(a));
-        entry.dedup();
     }
+}
+
+fn merge_into_target(
+    per_target: &DashMap<String, Vec<Version>>,
+    pkg: &str,
+    versions: &[Version],
+) {
+    let mut entry = per_target.entry(pkg.to_string()).or_default();
+    entry.extend(versions.iter().cloned());
+    entry.sort_by(|a, b| b.cmp(a));
+    entry.dedup();
 }
 
 async fn collect_planned_files(
     params: &PlanParams<'_>,
     cache: &MetadataCache,
-    expanded: &DashMap<String, Vec<Version>>,
-    pkg_targets: &HashMap<String, HashSet<usize>>,
+    expanded: &BTreeMap<String, DashMap<String, Vec<Version>>>,
     targets: &[TargetEnv],
 ) -> Result<Vec<DownloadableItem>, ResolveError> {
-    let results = stream::iter(build_file_jobs(expanded))
-        .map(|(index, package, version)| async move {
+    let results = stream::iter(build_file_jobs(expanded, targets))
+        .map(|(index, package, version, target)| async move {
             let files = cache.get_version_files(&package, &version).await?;
-            let applicable: Vec<TargetEnv> = targets
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| {
-                    pkg_targets.get(&package).is_none_or(|set| set.contains(i))
-                })
-                .map(|(_, t)| t.clone())
-                .collect();
             Ok::<_, ResolveError>((
                 index,
                 crate::filters::select_files_for_version(
                     &files,
-                    &applicable,
+                    std::slice::from_ref(&target),
                     params.include_source,
                     params.linux_max_glibc,
                 ),
@@ -307,19 +318,39 @@ async fn collect_planned_files(
     Ok(planned_files)
 }
 
+/// 按 target 展开成 (序号, 包名, 版本, 目标环境) 的任务列表。
+///
+/// 同一包在不同 target 下可能有不同版本集合，必须逐个 target 单独挑选文件，
+/// 否则只在 aarch64 出现的传递依赖会被误判为全平台适用。
 fn build_file_jobs(
-    expanded: &DashMap<String, Vec<Version>>,
-) -> Vec<(usize, String, Version)> {
-    let mut pkgs: Vec<_> = expanded
+    expanded: &BTreeMap<String, DashMap<String, Vec<Version>>>,
+    targets: &[TargetEnv],
+) -> Vec<(usize, String, Version, TargetEnv)> {
+    let mut jobs = Vec::new();
+    for target in targets {
+        let Some(per_target) = expanded.get(&target.to_string()) else {
+            continue;
+        };
+        append_target_jobs(&mut jobs, per_target, target);
+    }
+    jobs
+}
+
+fn append_target_jobs(
+    jobs: &mut Vec<(usize, String, Version, TargetEnv)>,
+    per_target: &DashMap<String, Vec<Version>>,
+    target: &TargetEnv,
+) {
+    let mut pkgs: Vec<_> = per_target
         .iter()
         .map(|e| (e.key().clone(), e.value().clone()))
         .collect();
     pkgs.sort_by(|(l, _), (r, _)| l.cmp(r));
-    pkgs.into_iter()
-        .flat_map(|(p, vs)| vs.into_iter().map(move |v| (p.clone(), v)))
-        .enumerate()
-        .map(|(i, (p, v))| (i, p, v))
-        .collect()
+    for (pkg, versions) in pkgs {
+        for ver in versions {
+            jobs.push((jobs.len(), pkg.clone(), ver, target.clone()));
+        }
+    }
 }
 
 pub(crate) fn resolved_file_to_remote(rf: ResolvedFile) -> RemoteFile {

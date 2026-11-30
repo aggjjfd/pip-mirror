@@ -254,6 +254,43 @@ fn test_select_files_skips_future_python_wheels() {
 }
 
 #[test]
+fn test_select_files_per_target_only_keeps_own_platform() {
+    // 回归：以前把所有 target 的解合并成一个版本集合，导致某个包只在 aarch64
+    // 的依赖树里出现时，x86_64/Windows 也会把它的轮子一起下下来（例如 torch
+    // 的 nvidia-* 传递依赖）。现在按 target 单独挑选，必须只保留对应平台。
+    let files = vec![
+        file_info("nvidia_cudnn-9.0-py3-none-manylinux_2_27_aarch64.whl"),
+        file_info("nvidia_cudnn-9.0-py3-none-manylinux_2_27_x86_64.whl"),
+        file_info("nvidia_cudnn-9.0-py3-none-win_amd64.whl"),
+    ];
+    let aarch64 = linux_aarch64_target("3.12");
+    let only_aarch64 = filters::select_files_for_version(
+        &files,
+        &[aarch64.clone()],
+        true,
+        "2.39",
+    );
+    assert_eq!(only_aarch64.len(), 1);
+    assert!(only_aarch64[0].filename.contains("aarch64"));
+
+    let only_linux_x64 = filters::select_files_for_version(
+        &files,
+        &[linux_target("3.12")],
+        true,
+        "2.39",
+    );
+    assert_eq!(only_linux_x64.len(), 1);
+    assert!(only_linux_x64[0].filename.contains("x86_64"));
+
+    // 与修复前的行为对照：把三个 target 一次性传进去会保留全部三个轮子，
+    // 这正是旧代码在合并解之后的实际效果。
+    let all_targets = vec![aarch64, linux_target("3.12")];
+    let premature =
+        filters::select_files_for_version(&files, &all_targets, true, "2.39");
+    assert_eq!(premature.len(), 2);
+}
+
+#[test]
 fn test_select_files_fallback_sdist_requires_only_source_distribution() {
     let targets = vec![linux_target("3.12")];
     let files = vec![

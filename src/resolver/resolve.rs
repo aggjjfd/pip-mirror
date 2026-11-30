@@ -46,7 +46,7 @@ pub(crate) async fn solve_all_targets(
     caches: &SolveCaches<'_>,
     jobs: &[SolveJob],
     progress: &Option<ProgressHandle>,
-) -> Result<Vec<super::solve::SolveResult>, ResolveError> {
+) -> Result<Vec<(Arc<TargetEnv>, super::solve::SolveResult)>, ResolveError> {
     let jobs = prefilter_solve_jobs(params, caches.meta, jobs.to_vec()).await?;
     let completed = Arc::new(AtomicU64::new(0));
     let total_jobs = jobs.len() as u64;
@@ -63,9 +63,10 @@ pub(crate) async fn solve_all_targets(
             let progress = progress.clone();
             let completed = Arc::clone(&completed);
             async move {
+                let target = Arc::clone(&job.target);
                 let result = run_solve_job(params, caches, &job).await;
                 emit_solve_progress(&progress, &completed, &job);
-                result
+                result.map(|(index, r)| (index, target, r))
             }
         })
         .buffer_unordered(params.resolve_workers)
@@ -73,10 +74,13 @@ pub(crate) async fn solve_all_targets(
         .await
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
-    solved.sort_by_key(|(index, _)| *index);
+    solved.sort_by_key(|(index, _, _)| *index);
     emit_solve_done(progress, total_jobs);
 
-    Ok(solved.into_iter().filter_map(|(_, r)| r).collect())
+    Ok(solved
+        .into_iter()
+        .filter_map(|(_, target, r)| r.map(|r| (target, r)))
+        .collect())
 }
 
 #[derive(Clone)]
