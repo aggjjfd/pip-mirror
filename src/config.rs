@@ -93,6 +93,12 @@ pub struct Config {
     pub top_versions_per_package: usize,
     #[serde(default = "default_adjacent_versions_per_side")]
     pub adjacent_versions_per_side: usize,
+    /// 依赖解析时忽略的包名。支持 shell 风格的 `*` 通配，如 `nvidia-*`。
+    ///
+    /// 被排除的包不会出现在解里：既不下载，也不展开其依赖。这不影响顶层
+    /// `packages` 中显式列出的同名包（显式要求优先）。
+    #[serde(default)]
+    pub exclude_packages: Vec<String>,
     #[serde(default)]
     pub allow_prerelease: bool,
     #[serde(default = "default_linux_max_glibc")]
@@ -271,6 +277,7 @@ impl Default for Config {
             download_workers: default_download_workers(),
             top_versions_per_package: default_top_versions_per_package(),
             adjacent_versions_per_side: default_adjacent_versions_per_side(),
+            exclude_packages: vec![],
             allow_prerelease: false,
             linux_max_glibc: default_linux_max_glibc(),
             server_port: default_server_port(),

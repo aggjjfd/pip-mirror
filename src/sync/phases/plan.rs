@@ -94,6 +94,9 @@ async fn build_plan(
         linux_max_glibc: &config.linux_max_glibc,
         resolve_workers: config.resolve_workers,
         metadata_workers: config.metadata_workers,
+        exclude: crate::resolver::markers::ExcludePatterns::new(
+            &config.exclude_packages,
+        ),
         targets: crate::resolver::types::TargetEnv::from_specs(&config.targets),
         version_specs,
     };

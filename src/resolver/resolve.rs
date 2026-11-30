@@ -166,6 +166,7 @@ pub(crate) fn build_solve_context<'a>(
         linux_max_glibc: params.linux_max_glibc,
         metadata_workers: params.metadata_workers,
         parsed_deps_cache,
+        exclude: &params.exclude,
     }
 }
 

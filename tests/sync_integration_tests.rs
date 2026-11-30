@@ -56,6 +56,7 @@ fn minimal_config() -> Config {
         server_host: "127.0.0.1".to_string(),
         targets: vec![],
         uv_embed: UvEmbedConfig::default(),
+        exclude_packages: vec![],
     }
 }
 

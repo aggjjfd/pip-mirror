@@ -266,7 +266,7 @@ fn test_select_files_per_target_only_keeps_own_platform() {
     let aarch64 = linux_aarch64_target("3.12");
     let only_aarch64 = filters::select_files_for_version(
         &files,
-        &[aarch64.clone()],
+        std::slice::from_ref(&aarch64),
         true,
         "2.39",
     );

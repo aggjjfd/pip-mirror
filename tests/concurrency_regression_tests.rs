@@ -251,6 +251,7 @@ async fn test_build_dependency_plan_fetches_metadata_concurrently() {
         targets: pip_mirror::resolver::types::TargetEnv::all_resolution_targets(
         ),
         version_specs: &std::collections::HashMap::new(),
+        exclude: Default::default(),
     };
 
     let plan = build_dependency_plan(&params, &test_client(), None)
@@ -323,6 +324,7 @@ async fn test_version_matches_target_normalizes_legacy_requires_python() {
         linux_max_glibc: LINUX_MAX_GLIBC,
         metadata_workers: 8,
         parsed_deps_cache: None,
+        exclude: &Default::default(),
     };
 
     let matches =

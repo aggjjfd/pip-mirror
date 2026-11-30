@@ -33,6 +33,8 @@ pub struct SolveContext<'a> {
     pub metadata_workers: usize,
     pub parsed_deps_cache:
         Option<&'a DashMap<ParsedDepsCacheKey, Vec<ParsedDependency>>>,
+    /// 依赖排除规则；命中的包不进入求解，因此不会被下载。
+    pub exclude: &'a crate::resolver::markers::ExcludePatterns,
 }
 
 pub async fn version_matches_target(

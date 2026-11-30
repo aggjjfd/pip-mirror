@@ -18,6 +18,7 @@ fn test_config(repo: PathBuf) -> Config {
         download_workers: 1,
         top_versions_per_package: 1,
         adjacent_versions_per_side: 0,
+        exclude_packages: vec![],
         allow_prerelease: false,
         linux_max_glibc: "2.39".to_string(),
         server_port: 8080,

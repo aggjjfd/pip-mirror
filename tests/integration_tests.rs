@@ -99,6 +99,7 @@ async fn solve_exact_target(
         linux_max_glibc: LINUX_MAX_GLIBC,
         metadata_workers: TEST_METADATA_WORKERS,
         parsed_deps_cache: None,
+        exclude: &Default::default(),
     };
     let root_version =
         select_first_installable_version(&cache, &ctx, &package).await;
@@ -179,6 +180,7 @@ async fn test_build_dependency_plan_e2e_smoke() {
             targets:
                 pip_mirror::resolver::types::TargetEnv::all_resolution_targets(),
             version_specs: &std::collections::HashMap::new(),
+            exclude: Default::default(),
         };
         let plan = build_dependency_plan(&params, &client, None)
             .await

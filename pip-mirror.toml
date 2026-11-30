@@ -464,6 +464,22 @@ download_workers = 4
 # 每个包每侧保留的相邻版本数（0 = 不保留相邻版本）
 adjacent_versions_per_side = 3
 
+# 依赖解析时忽略的包（支持 * 通配，匹配归一化后的包名）。
+#
+# 被排除的包不会被下载，其依赖树也不会展开。顶层 packages 里显式写出的包
+# 不受影响——它们由求解根直接注入，不走依赖解析这条路径。
+#
+# 这里排除的是 NVIDIA CUDA 运行时。torch 在 Linux 上无条件声明了
+# cuda-toolkit / nvidia-cudnn / triton 等依赖（只判 platform_system，不判架构），
+# 一套下来约 20 GiB。昇腾 NPU 走华为 CANN 版 torch + torch-npu，PyPI 上这份
+# CUDA 运行时用不上。
+exclude_packages = [
+    "nvidia-*",
+    "cuda-*",
+    "cuda_*",
+    "triton*",
+]
+
 # 每个包保留的最新版本数
 top_versions_per_package = 1
 

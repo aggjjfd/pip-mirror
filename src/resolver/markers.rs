@@ -237,8 +237,124 @@ pub fn parse_requires_dist(
     Ok(deps)
 }
 
+/// 依赖排除规则：包名模式列表，支持 `*` 通配（如 `nvidia-*`）。
+///
+/// 匹配在归一化后的包名上进行，因此大小写与 `-`/`_` 差异不影响结果。
+#[derive(Debug, Clone, Default)]
+pub struct ExcludePatterns {
+    patterns: Vec<String>,
+}
+
+impl ExcludePatterns {
+    pub fn new<I, S>(patterns: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        Self {
+            patterns: patterns
+                .into_iter()
+                .map(|p| normalize_name(p.as_ref()))
+                .filter(|p| !p.is_empty())
+                .collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.patterns.is_empty()
+    }
+
+    /// 包名是否命中任一模式。
+    pub fn matches(&self, package: &str) -> bool {
+        if self.patterns.is_empty() {
+            return false;
+        }
+        let name = normalize_name(package);
+        self.patterns.iter().any(|p| glob_matches(p, &name))
+    }
+}
+
+/// 只支持 `*` 的简单通配匹配。
+///
+/// 包名场景下模式几乎都是 `前缀*` 或全等，用递归按 `*` 切段即可，无需完整的
+/// 通配算法。
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    let Some((head, tail)) = pattern.split_once('*') else {
+        return pattern == text;
+    };
+    if !text.starts_with(head) {
+        return false;
+    }
+    let rest = &text[head.len()..];
+    if tail.is_empty() {
+        return true;
+    }
+    // 尾部若无通配，直接后缀比对；否则尝试每个可能的分割点。
+    if !tail.contains('*') {
+        return rest.ends_with(tail);
+    }
+    (0..=rest.len())
+        .filter(|&i| rest.is_char_boundary(i))
+        .any(|i| glob_matches(tail, &rest[i..]))
+}
+
 /// Normalize a package name to lowercase with hyphens (PEP 503 style).
 fn normalize_name(name: &str) -> String {
     let bare = name.split_once('[').map_or(name, |(n, _)| n);
     crate::filters::normalize_package_name(bare)
+}
+
+#[cfg(test)]
+mod exclude_tests {
+    use super::ExcludePatterns;
+
+    #[test]
+    fn test_exact_match() {
+        let ex = ExcludePatterns::new(["numpy"]);
+        assert!(ex.matches("numpy"));
+        assert!(ex.matches("NumPy"));
+        assert!(!ex.matches("numpy-base"));
+    }
+
+    #[test]
+    fn test_prefix_wildcard() {
+        let ex = ExcludePatterns::new(["nvidia-*"]);
+        assert!(ex.matches("nvidia-cudnn-cu13"));
+        assert!(ex.matches("nvidia-cublas"));
+        assert!(!ex.matches("cudnn"));
+    }
+
+    #[test]
+    fn test_normalized_names() {
+        // 配置里写 Python 风格下划线，包名用连字符，两者应视为同一个包。
+        let ex = ExcludePatterns::new(["PySide6_Addons"]);
+        assert!(ex.matches("pyside6-addons"));
+    }
+
+    #[test]
+    fn test_cuda_like_pattern_set() {
+        let ex = ExcludePatterns::new([
+            "nvidia-*", "cuda-*", "cuda_*", "triton", "triton-*",
+        ]);
+        for name in [
+            "nvidia-cudnn-cu13",
+            "nvidia-nccl-cu13",
+            "cuda-toolkit",
+            "cuda-bindings",
+            "triton",
+            "triton-ascend",
+        ] {
+            assert!(ex.matches(name), "{name} 应被排除");
+        }
+        for name in ["torch", "numpy", "transformers", "torch-npu"] {
+            assert!(!ex.matches(name), "{name} 不应被排除");
+        }
+    }
+
+    #[test]
+    fn test_empty_is_noop() {
+        let ex = ExcludePatterns::default();
+        assert!(ex.is_empty());
+        assert!(!ex.matches("nvidia-cudnn-cu13"));
+    }
 }

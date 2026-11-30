@@ -37,6 +37,8 @@ pub struct PlanParams<'a> {
     pub linux_max_glibc: &'a str,
     pub resolve_workers: usize,
     pub metadata_workers: usize,
+    /// 依赖排除规则（来自 `exclude_packages`）。
+    pub exclude: crate::resolver::markers::ExcludePatterns,
     pub targets: Vec<TargetEnv>,
     pub version_specs: &'a HashMap<String, Option<String>>,
 }

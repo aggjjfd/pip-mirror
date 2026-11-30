@@ -127,20 +127,42 @@ fn initial_active_extras(
     active_extras
 }
 
+fn deps_cache_key(
+    ctx: &SolveContext<'_>,
+    package: &str,
+    version: &Version,
+    extras: &HashSet<String>,
+) -> ParsedDepsCacheKey {
+    let mut extras_vec: Vec<String> = extras.iter().cloned().collect();
+    extras_vec.sort();
+    ParsedDepsCacheKey {
+        package: package.to_string(),
+        version: version.clone(),
+        target: ctx.target.clone(),
+        extras: extras_vec,
+    }
+}
+
+/// 解析 `requires_dist` 并按排除规则剪枝。
+fn resolve_deps(
+    ctx: &SolveContext<'_>,
+    requires_dist: &[String],
+    extras: &HashSet<String>,
+) -> Result<Vec<ParsedDependency>, ResolveError> {
+    let mut deps = parse_requires_dist(requires_dist, extras, ctx.target)?;
+    if !ctx.exclude.is_empty() {
+        deps.retain(|dep| !ctx.exclude.matches(&dep.package_name));
+    }
+    Ok(deps)
+}
+
 pub(crate) async fn parse_version_dependencies(
     ctx: &SolveContext<'_>,
     package: &str,
     version: &Version,
     extras: &HashSet<String>,
 ) -> Result<Vec<ParsedDependency>, ResolveError> {
-    let mut extras_vec: Vec<String> = extras.iter().cloned().collect();
-    extras_vec.sort();
-    let key = ParsedDepsCacheKey {
-        package: package.to_string(),
-        version: version.clone(),
-        target: ctx.target.clone(),
-        extras: extras_vec,
-    };
+    let key = deps_cache_key(ctx, package, version, extras);
 
     if let Some(cache) = ctx.parsed_deps_cache
         && let Some(cached) = cache.get(&key)
@@ -149,7 +171,7 @@ pub(crate) async fn parse_version_dependencies(
     }
 
     let requires_dist = ctx.cache.get_requires_dist(package, version).await?;
-    let result = parse_requires_dist(&requires_dist, extras, ctx.target)?;
+    let result = resolve_deps(ctx, &requires_dist, extras)?;
 
     if let Some(cache) = ctx.parsed_deps_cache {
         cache.insert(key, result.clone());

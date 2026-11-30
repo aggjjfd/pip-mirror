@@ -306,6 +306,7 @@ async fn test_solve_one_target_reaches_fixpoint_after_extra_propagation() {
         linux_max_glibc: "2.39",
         metadata_workers: 8,
         parsed_deps_cache: None,
+        exclude: &Default::default(),
     };
 
     let result = solve_one_target(
@@ -377,6 +378,7 @@ async fn test_parsed_deps_cache_filled_during_solve() {
         linux_max_glibc: "2.39",
         metadata_workers: 8,
         parsed_deps_cache: Some(&parsed_deps_cache),
+        exclude: &Default::default(),
     };
 
     let result = solve_one_target(
@@ -459,6 +461,7 @@ async fn test_prefilter_skips_incompatible_versions() {
         metadata_workers: 4,
         targets: vec![linux_target()],
         version_specs: &std::collections::HashMap::new(),
+        exclude: Default::default(),
     };
 
     let plan = build_dependency_plan(&params, &test_client(), None)
@@ -606,6 +609,7 @@ async fn test_missing_dependency_package_falls_back_to_other_version() {
         metadata_workers: 4,
         targets: vec![linux_target()],
         version_specs: &std::collections::HashMap::new(),
+        exclude: Default::default(),
     };
 
     let plan = build_dependency_plan(&params, &test_client(), None)

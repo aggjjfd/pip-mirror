@@ -267,6 +267,14 @@ adjacent_versions_per_side = 2
 # 每个包保留的最新版本数
 top_versions_per_package = 5
 
+# 依赖解析时忽略的包（支持 * 通配，匹配归一化后的包名）。
+# 被排除的包不会被下载，其依赖树也不会展开。
+#
+# 典型用法：torch 在 Linux 上无条件声明 cuda-toolkit / nvidia-cudnn / triton，
+# 一套约 20 GiB。若目标机器不用 NVIDIA GPU（如昇腾 NPU 走 CANN 版 torch），
+# 可以整体排除，只保留 torch 自身的纯 Python 依赖。
+# exclude_packages = ["nvidia-*", "cuda-*", "cuda_*", "triton*"]
+
 # 是否允许预发布版本
 allow_prerelease = false
 

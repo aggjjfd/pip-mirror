@@ -189,7 +189,7 @@ pip install requests
 
 ## 8. 体积规划
 
-仓库体积主要由两个乘数决定，和包的数量关系没直觉上那么大：
+仓库体积主要由三个乘数决定，和包的数量关系没直觉上那么大：
 
 | 配置项 | 作用 | 典型影响 |
 |---|---|---|
@@ -197,7 +197,7 @@ pip install requests
 | `adjacent_versions_per_side` | 每个解出的版本前后各保留的版本数 | 线性放大（每侧） |
 | `targets` | 每个版本要下载的架构数 | 线性放大 |
 
-先跑一次 dry-run 看总量，再决定怎么收：
+先用 dry-run 看总量，再决定怎么收：
 
 ```bash
 pip-mirror sync -c pip-mirror.toml --dry-run
@@ -208,6 +208,23 @@ pip-mirror sync -c pip-mirror.toml --dry-run
 
 实际落地还需要额外空间：下载过程中的临时文件、`mirror.tar.zst` 打包。
 建议盘上余量不小于清单体积的 1.5 倍。
+
+### 排除不需要的依赖
+
+有些包会拖进整套用不上的运行时。最典型的是 `torch`：它的 Linux wheel 无条件声明
+`cuda-toolkit`、`nvidia-cudnn`、`triton` 等依赖（只判 `platform_system`，不判架构），
+一套约 20 GiB。目标机器若不用 NVIDIA GPU（例如昇腾 NPU 走 CANN 版 torch），
+这部分纯属浪费：
+
+```toml
+exclude_packages = ["nvidia-*", "cuda-*", "cuda_*", "triton*"]
+```
+
+被排除的包不会被下载，其依赖树也不会展开。规则匹配归一化后的包名（大小写、
+`-`/`_` 不敏感），支持 `*` 通配。顶层 `packages` 里显式写出的包不受影响。
+
+加这条规则前后，`torch; platform_machine == 'aarch64'` 在三个 target 下的实测体积：
+20.5 GiB → 2.9 GiB。
 
 ## 9. CPU 占用控制
 
