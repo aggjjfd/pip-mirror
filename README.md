@@ -187,7 +187,29 @@ pip install requests
 ./target/x86_64-unknown-linux-musl/release/pip-mirror access-log -n 30
 ```
 
-## 8. CPU 占用控制
+## 8. 体积规划
+
+仓库体积主要由两个乘数决定，和包的数量关系没直觉上那么大：
+
+| 配置项 | 作用 | 典型影响 |
+|---|---|---|
+| `top_versions_per_package` | 每个包保留的最新版本数 | 线性放大 |
+| `adjacent_versions_per_side` | 每个解出的版本前后各保留的版本数 | 线性放大（每侧） |
+| `targets` | 每个版本要下载的架构数 | 线性放大 |
+
+先跑一次 dry-run 看总量，再决定怎么收：
+
+```bash
+pip-mirror sync -c pip-mirror.toml --dry-run
+```
+
+结尾会打印 `待下载文件清单（N 个，X.X GiB）`，每行带单文件大小，可直接按列排序找出大户。
+注意 dry-run 不写 `.store.db`，不会污染仓库。
+
+实际落地还需要额外空间：下载过程中的临时文件、`mirror.tar.zst` 打包。
+建议盘上余量不小于清单体积的 1.5 倍。
+
+## 9. CPU 占用控制
 
 解析与下载的并发由配置项和线程数共同决定：
 
