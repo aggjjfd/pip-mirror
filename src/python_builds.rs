@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use tracing::{debug, info};
 use type_state_builder::TypeStateBuilder;
 
-const UV_METADATA_URL: &str = "https://raw.githubusercontent.com/astral-sh/uv/main/crates/uv-python/download-metadata.json";
+const UV_METADATA_URL: &str = "https://raw.githubusercontent.com/astral-sh/uv/main/crates/uv-python-managed/download-metadata.json";
 
 const TARGET_MINORS: &[u32] = &[8, 9, 10, 11, 12];
 
