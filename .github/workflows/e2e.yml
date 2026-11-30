@@ -207,6 +207,59 @@ jobs:
           echo "python-builds hits in mirror access_log: $PYHITS"
           test "$PYHITS" -ge 1
 
+      - name: '能力覆盖 — 多镜像轮换 + aarch64 target + PEP 508 marker'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/capability
+          cat > capability.toml <<'TOML'
+          packages = [
+              "requests",
+              "pywin32; sys_platform == 'win32'",
+              "numpy; platform_machine == 'aarch64'",
+          ]
+          targets = [
+              { python = "3.12", os = "linux", arch = "x64" },
+              { python = "3.12", os = "linux", arch = "aarch64" },
+              { python = "3.12", os = "windows", arch = "x64" },
+          ]
+          # 表写法只有包级模板，必须被排除在版本级请求之外（否则拼出的 URL 必 404）
+          pypi_urls = [
+              "https://pypi.org",
+              { url = "https://mirrors.ustc.edu.cn/pypi", json_path = "/json/{}" },
+          ]
+          repository_dir = "/tmp/capability/packages"
+          incremental_dir = "/tmp/capability/incremental"
+          resolve_workers = 8
+          metadata_workers = 16
+          download_workers = 8
+          TOML
+          $PIP_MIRROR_BIN sync -c capability.toml --dry-run 2>&1 | tee capability.log
+          # marker 生效：pywin32 只出 win_amd64，绝不出 linux 轮子
+          if grep -qi 'pywin32.*linux' capability.log; then
+            echo "BUG: pywin32 在 sys_platform == 'win32' marker 下仍解析出 Linux 轮子"
+            grep -i 'pywin32' capability.log
+            exit 1
+          fi
+          grep -q 'pywin32.*win_amd64' capability.log || {
+            echo "BUG: pywin32 应解析出 win_amd64 轮子"
+            exit 1
+          }
+          # marker 生效：numpy 只出 aarch64 轮子
+          grep -q 'numpy.*aarch64' capability.log || {
+            echo "BUG: numpy 在 platform_machine == 'aarch64' marker 下应解析出 aarch64 轮子"
+            exit 1
+          }
+          if grep -i 'numpy.*\(manylinux.*x86_64\|win_amd64\)' capability.log; then
+            echo "BUG: numpy 在 aarch64 marker 下解析出了非 aarch64 轮子"
+            exit 1
+          fi
+          # 表写法镜像不参与版本级请求：不应出现"所有镜像均不可用"或版本级 404 噪音
+          if grep -q '所有镜像均不可用' capability.log; then
+            echo "BUG: 镜像池出现整体不可用，版本级请求可能被路由到了无该接口的镜像"
+            exit 1
+          fi
+          echo "能力覆盖通过: marker / aarch64 / 多镜像"
+
       - name: '外网机 — 模拟清包留库（仅保留 .store.db + .access_log.db）'
         run: |
           set -euo pipefail
@@ -366,6 +419,8 @@ jobs:
             wan-full.toml
             wan-inc.toml
             lan.toml
+            capability.toml
+            capability.log
           retention-days: 7
           if-no-files-found: warn
 
