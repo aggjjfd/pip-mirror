@@ -4,8 +4,8 @@ use std::sync::Arc;
 use futures::{StreamExt, stream};
 
 use crate::downloader::{
-    DownloadResult, Downloadable, DownloadableItem, PrefetchedFiles,
-    download_file, write_atomic,
+    DownloadResult, Downloadable, DownloadableItem, PrefetchedFile,
+    PrefetchedFiles, download_file, write_atomic,
 };
 use crate::filters::{is_accepted_wheel, is_source_distribution};
 use crate::http::HttpClient;
@@ -181,24 +181,56 @@ async fn try_download(
     progress: &Option<ProgressHandle>,
 ) -> DownloadOutcome {
     let dest = fi.dest_path(repo);
+    if let Some(outcome) = skip_existing_file(store, fi, &dest).await {
+        return outcome;
+    }
+    if let Some(outcome) =
+        try_prefetched_download(prefetched_files, fi, &dest, store, progress)
+            .await
+    {
+        return outcome;
+    }
+    try_network_download(client, fi, &dest, store, progress).await
+}
+
+async fn skip_existing_file(
+    store: &Option<Arc<DownloadStore>>,
+    fi: &DownloadableItem,
+    dest: &Path,
+) -> Option<DownloadOutcome> {
     if store.as_ref().is_some_and(|s| {
         s.has_file(fi.package_name(), fi.filename())
             .unwrap_or(false)
     }) {
-        return DownloadOutcome::Skipped(fi.clone());
+        return Some(DownloadOutcome::Skipped(fi.clone()));
     }
-    if dest.exists() {
-        // 文件已存在但数据库里没有记录：补录，避免重复下载后仍然丢失记录。
-        if let Some(s) = store {
-            s.record_download(fi, &dest).await;
-        }
-        return DownloadOutcome::Skipped(fi.clone());
+    if !dest.exists() {
+        return None;
     }
+    // 文件已存在但数据库里没有记录：补录，避免重复下载后仍然丢失记录。
+    if let Some(s) = store {
+        s.record_download(fi, dest).await;
+    }
+    Some(DownloadOutcome::Skipped(fi.clone()))
+}
+
+async fn try_prefetched_download(
+    prefetched_files: &PrefetchedFiles,
+    fi: &DownloadableItem,
+    dest: &Path,
+    store: &Option<Arc<DownloadStore>>,
+    progress: &Option<ProgressHandle>,
+) -> Option<DownloadOutcome> {
     let key = (fi.package_name().to_string(), fi.filename().to_string());
-    if let Some(bytes) = prefetched_files.get(&key) {
-        return try_prefetched_write(fi, &dest, bytes, store, progress).await;
+    match prefetched_files.get(&key) {
+        Some(PrefetchedFile::Bytes(bytes)) => {
+            Some(try_prefetched_write(fi, dest, bytes, store, progress).await)
+        }
+        Some(PrefetchedFile::Path(path)) => {
+            Some(try_prefetched_copy(fi, dest, path, store, progress).await)
+        }
+        None => None,
     }
-    try_network_download(client, fi, &dest, store, progress).await
 }
 
 async fn try_prefetched_write(
@@ -215,21 +247,45 @@ async fn try_prefetched_write(
         );
     }
     let (ok, msg) = write_atomic(dest, bytes).await;
-    if ok {
-        tracing::debug!("复用预下载文件: {}", fi.filename());
-        if let Some(p) = progress {
-            p.emit(SyncEvent::FileDone {
-                package: fi.package_name().to_string(),
-                filename: fi.filename().to_string(),
-                status: FileStatus::Reused,
-            });
-        }
-        if let Some(s) = store {
-            s.record_download(fi, dest).await;
-        }
-        return DownloadOutcome::Downloaded(fi.clone());
+    finish_prefetched_write(fi, dest, ok, msg, store, progress).await
+}
+
+async fn try_prefetched_copy(
+    fi: &DownloadableItem,
+    dest: &Path,
+    source: &Path,
+    store: &Option<Arc<DownloadStore>>,
+    progress: &Option<ProgressHandle>,
+) -> DownloadOutcome {
+    let (ok, msg) =
+        super::local::copy_local_file(source, fi.sha256(), dest).await;
+    finish_prefetched_write(fi, dest, ok, msg, store, progress).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_prefetched_write(
+    fi: &DownloadableItem,
+    dest: &Path,
+    ok: bool,
+    msg: String,
+    store: &Option<Arc<DownloadStore>>,
+    progress: &Option<ProgressHandle>,
+) -> DownloadOutcome {
+    if !ok {
+        return DownloadOutcome::Failed(fi.clone(), msg);
     }
-    DownloadOutcome::Failed(fi.clone(), msg)
+    tracing::debug!("复用预下载文件: {}", fi.filename());
+    if let Some(p) = progress {
+        p.emit(SyncEvent::FileDone {
+            package: fi.package_name().to_string(),
+            filename: fi.filename().to_string(),
+            status: FileStatus::Reused,
+        });
+    }
+    if let Some(s) = store {
+        s.record_download(fi, dest).await;
+    }
+    DownloadOutcome::Downloaded(fi.clone())
 }
 
 async fn try_network_download(

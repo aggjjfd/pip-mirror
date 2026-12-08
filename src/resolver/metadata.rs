@@ -69,6 +69,8 @@ pub struct MetadataCache {
     http: HttpClient,
     primary: crate::config::MirrorSpec,
     sem: tokio::sync::Semaphore,
+    sdist_sem: tokio::sync::Semaphore,
+    sdist_cache_dir: std::path::PathBuf,
     package_index: DashMap<String, InFlight<PackageIndex>>,
     version_metadata: DashMap<(String, Version), InFlight<VersionMetadata>>,
     build_requires: DashMap<
@@ -87,10 +89,23 @@ impl MetadataCache {
             http: client,
             primary,
             sem: tokio::sync::Semaphore::new(metadata_workers),
+            sdist_sem: tokio::sync::Semaphore::new(2),
+            sdist_cache_dir: std::env::temp_dir()
+                .join("pip-mirror-sdist-cache"),
             package_index: DashMap::new(),
             version_metadata: DashMap::new(),
             build_requires: DashMap::new(),
         }
+    }
+
+    pub fn with_sdist_cache(
+        mut self,
+        cache_dir: std::path::PathBuf,
+        sdist_workers: usize,
+    ) -> Self {
+        self.sdist_cache_dir = cache_dir;
+        self.sdist_sem = tokio::sync::Semaphore::new(sdist_workers.max(1));
+        self
     }
 
     /// Return all versions for a package (newest first).
@@ -295,22 +310,16 @@ impl MetadataCache {
                 version: ver_str,
             });
         };
-        let _permit = self.sem.acquire().await.expect("semaphore not closed");
-        let json = match self.http.get_json(&url).await {
-            Ok(json) => json,
-            // 版本在索引中不存在：视为该候选不可用，让调用方跳过而非中止。
-            Err(HttpError::Http { status: 404, .. }) => {
-                return Err(MetadataError::VersionNotFound {
-                    package: pkg.to_string(),
-                    version: ver_str,
-                });
-            }
-            Err(e) => {
-                return Err(map_http_err(e, pkg, Some(&ver_str)));
-            }
-        };
+        let json = self.get_build_requires_json(pkg, &ver_str, &url).await?;
+        let _sdist_permit = self
+            .sdist_sem
+            .acquire()
+            .await
+            .expect("semaphore not closed");
         super::build_requires::probe_build_requires_from_version_json(
-            &self.http, &json,
+            &self.http,
+            &json,
+            &self.sdist_cache_dir,
         )
         .await
         .map_err(|detail| MetadataError::SdistBuildRequires {
@@ -318,5 +327,25 @@ impl MetadataCache {
             version: ver_str,
             detail,
         })
+    }
+
+    async fn get_build_requires_json(
+        &self,
+        pkg: &str,
+        ver: &str,
+        url: &str,
+    ) -> Result<serde_json::Value, MetadataError> {
+        let _permit = self.sem.acquire().await.expect("semaphore not closed");
+        match self.http.get_json(url).await {
+            Ok(json) => Ok(json),
+            // 版本在索引中不存在：视为该候选不可用，让调用方跳过而非中止。
+            Err(HttpError::Http { status: 404, .. }) => {
+                Err(MetadataError::VersionNotFound {
+                    package: pkg.to_string(),
+                    version: ver.to_string(),
+                })
+            }
+            Err(e) => Err(map_http_err(e, pkg, Some(ver))),
+        }
     }
 }

@@ -15,6 +15,7 @@ fn test_config(repo: PathBuf) -> Config {
         include_source: false,
         resolve_workers: 1,
         metadata_workers: 1,
+        sdist_workers: 1,
         download_workers: 1,
         top_versions_per_package: 1,
         adjacent_versions_per_side: 0,
@@ -69,4 +70,56 @@ async fn test_pipeline_dry_run_url_wheel_no_deps() {
     assert!(outcome.downloaded.is_empty());
     assert!(outcome.skipped.is_empty());
     assert!(outcome.failed.is_empty());
+}
+
+#[tokio::test]
+async fn test_default_pipeline_writes_lock_and_reuses_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = test_config(tmp.path().join("repo"));
+    let lock_path = tmp.path().join("pip-mirror.lock");
+    let pkgs: Vec<PackageSpec> = vec![];
+
+    SyncPipeline::new(&config, HttpClient::builder().build().unwrap(), &pkgs)
+        .lock_path(lock_path.clone())
+        .download_python_builds(false)
+        .run(None)
+        .await
+        .expect("default sync should succeed");
+    assert!(lock_path.is_file(), "default sync must write a lock file");
+
+    let outcome = SyncPipeline::new(
+        &config,
+        HttpClient::builder().build().unwrap(),
+        &pkgs,
+    )
+    .from_lock(Some(lock_path))
+    .dry_run(true)
+    .download_python_builds(false)
+    .run(None)
+    .await
+    .expect("from-lock should reuse the plan without network access");
+    assert!(outcome.downloaded.is_empty());
+}
+
+#[tokio::test]
+async fn test_resolve_only_writes_lock_without_creating_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let config = test_config(repo.clone());
+    let lock_path = tmp.path().join("pip-mirror.lock");
+    let pkgs: Vec<PackageSpec> = vec![];
+
+    SyncPipeline::new(&config, HttpClient::builder().build().unwrap(), &pkgs)
+        .lock_path(lock_path.clone())
+        .resolve_only(true)
+        .download_python_builds(false)
+        .run(None)
+        .await
+        .expect("resolve-only should succeed");
+
+    assert!(lock_path.is_file());
+    assert!(
+        !repo.exists(),
+        "resolve-only must not initialize the repository"
+    );
 }

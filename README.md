@@ -44,6 +44,7 @@ incremental_dir = "./incremental"
 include_source = true
 resolve_workers = 8
 metadata_workers = 32
+sdist_workers = 2
 download_workers = 8
 server_host = "0.0.0.0"
 server_port = 8080
@@ -98,36 +99,21 @@ packages = [
 
 产物：`mirror.tar.zst` + `mirror.sha256`。用途：首次上线、灾备重建、基线重置。
 
-## 2. 内网机落地全量数据并启动服务
+## 2. 制作并部署内网离线包
 
-把上一步两个文件拷到内网机后执行：
-
-```bash
-sha256sum -c mirror.sha256
-tar -xaf mirror.tar.zst
-./target/x86_64-unknown-linux-musl/release/pip-mirror serve -c pip-mirror.toml
-```
-
-容器方式也可以：
+全量数据与 lock 生成后，一键制作 systemd 离线交付包：
 
 ```bash
-docker compose up -d
+make release
 ```
 
-`systemd` 常驻方式（推荐）：
+产物为 `dist/pip-mirror-<版本>.tar` 与对应 `.sha256`。外层只归档，不重复压缩
+`mirror.tar.zst`；包内包含 musl 静态二进制、systemd unit、`.env.example`、运行配置、
+源码和部署说明。打包会校验镜像 SHA256、静态链接、lock 与目录布局。
 
-```bash
-sudo install -m 644 deploy/systemd/pip-mirror.service /etc/systemd/system/pip-mirror.service
-sudo useradd --system --home /var/lib/pip-mirror --shell /usr/sbin/nologin pipmirror || true
-sudo systemctl daemon-reload
-sudo systemctl enable --now pip-mirror
-sudo systemctl status pip-mirror --no-pager
-```
-
-默认 unit 使用：
-- 二进制：`/usr/local/bin/pip-mirror`
-- 配置：`/etc/pip-mirror/pip-mirror.toml`
-- 数据目录：`/var/lib/pip-mirror`
+内网统一使用 `/var/lib/pip-mirror/{deploy,data,backups}` 布局，以非 root 用户运行，
+启动过程不访问互联网。首次部署、升级、备份与回滚步骤见
+`deploy/systemd/DEPLOYMENT.md`，发布包内附带对应版本说明。
 
 ## 3. 外网机日常增量下载
 
@@ -187,7 +173,24 @@ pip install requests
 ./target/x86_64-unknown-linux-musl/release/pip-mirror access-log -n 30
 ```
 
-## 8. 体积规划
+## 8. 解析与下载分离
+
+普通 `sync` / `sync-full` 都会先在配置文件同目录生成 `pip-mirror.lock`，再按清单下载。
+lock 记录文件 URL、SHA256、大小、target 和解析配置指纹；预取的源码包保存在旁边的
+`.sdist-cache/`，下载阶段直接复用。
+
+```bash
+# 只解析并生成 lock，不初始化仓库
+pip-mirror sync -c pip-mirror.toml --resolve-only
+
+# 校验当前配置与 lock 一致后，跳过解析直接下载
+pip-mirror sync -c pip-mirror.toml --from-lock pip-mirror.lock
+```
+
+`sync-full` 同样支持这两个参数。包列表、target 或解析配置变化后，旧 lock 会被拒绝，
+需重新运行 `--resolve-only`。lock 使用 JSON，可直接用 `jq` 查看。
+
+## 9. 体积规划
 
 仓库体积主要由三个乘数决定，和包的数量关系没直觉上那么大：
 
@@ -204,7 +207,7 @@ pip-mirror sync -c pip-mirror.toml --dry-run
 ```
 
 结尾会打印 `待下载文件清单（N 个，X.X GiB）`，每行带单文件大小，可直接按列排序找出大户。
-注意 dry-run 不写 `.store.db`，不会污染仓库。
+注意 dry-run 不写 `.store.db`，但会写 `pip-mirror.lock` 和源码包缓存。
 
 实际落地还需要额外空间：下载过程中的临时文件、`mirror.tar.zst` 打包。
 建议盘上余量不小于清单体积的 1.5 倍。
@@ -226,7 +229,7 @@ exclude_packages = ["nvidia-*", "cuda-*", "cuda_*", "triton*"]
 加这条规则前后，`torch; platform_machine == 'aarch64'` 在三个 target 下的实测体积：
 20.5 GiB → 2.9 GiB。
 
-## 9. CPU 占用控制
+## 10. CPU 占用控制
 
 解析与下载的并发由配置项和线程数共同决定：
 
@@ -234,6 +237,7 @@ exclude_packages = ["nvidia-*", "cuda-*", "cuda_*", "triton*"]
 |---|---|
 | `resolve_workers` | 同时进行的依赖求解任务数 |
 | `metadata_workers` | 同时进行的元数据 HTTP 请求数 |
+| `sdist_workers` | 同时预取的源码包数，默认 2，独立于元数据并发 |
 | `download_workers` | 同时进行的文件下载数 |
 
 工作线程数用 `-t/--threads` 或环境变量 `PIP_MIRROR_THREADS` 指定；两者都没给时取

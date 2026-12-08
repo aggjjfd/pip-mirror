@@ -258,6 +258,9 @@ resolve_workers = 8
 # 元数据获取并发数
 metadata_workers = 32
 
+# 源码包预取并发数（大文件，独立于元数据并发）
+sdist_workers = 2
+
 # 文件下载并发数
 download_workers = 8
 

@@ -2,7 +2,7 @@ use std::io::Write;
 
 use pip_mirror::config::{Config, PackageSpec, PackageUrlSpec, UvEmbedConfig};
 use pip_mirror::downloader::{
-    Downloadable, DownloadableItem, ExplicitWheel, FileInfo,
+    Downloadable, DownloadableItem, ExplicitWheel, FileInfo, PrefetchedFile,
 };
 use pip_mirror::http::HttpClient;
 use pip_mirror::redact::redact_url_for_display;
@@ -47,6 +47,7 @@ fn minimal_config() -> Config {
         include_source: false,
         resolve_workers: 1,
         metadata_workers: 1,
+        sdist_workers: 1,
         download_workers: 1,
         top_versions_per_package: 1,
         adjacent_versions_per_side: 0,
@@ -355,7 +356,7 @@ Requires-Dist: urllib3
         "remotepkg-2.0-py3-none-any.whl".to_string(),
     );
     assert!(prefetched.contains_key(&key));
-    assert_eq!(prefetched[&key], wheel);
+    assert_eq!(prefetched[&key], PrefetchedFile::Bytes(wheel));
 }
 
 #[tokio::test]
@@ -460,7 +461,7 @@ Version: 2.0
         "remotepkg".to_string(),
         "remotepkg-2.0-py3-none-any.whl".to_string(),
     );
-    assert_eq!(prefetched.get(&key), Some(&wheel));
+    assert_eq!(prefetched.get(&key), Some(&PrefetchedFile::Bytes(wheel)));
 }
 
 async fn accept_and_respond(

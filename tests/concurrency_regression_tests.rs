@@ -248,6 +248,8 @@ async fn test_build_dependency_plan_fetches_metadata_concurrently() {
         linux_max_glibc: LINUX_MAX_GLIBC,
         resolve_workers: 4,
         metadata_workers: 8,
+        sdist_workers: 2,
+        sdist_cache_dir: std::path::Path::new(".sdist-cache"),
         targets: pip_mirror::resolver::types::TargetEnv::all_resolution_targets(
         ),
         version_specs: &std::collections::HashMap::new(),

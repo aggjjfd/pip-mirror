@@ -9,7 +9,9 @@ use tracing::{debug, info};
 use uv_pep440::Version;
 
 use crate::config::MirrorSpec;
-use crate::downloader::{Downloadable, DownloadableItem, RemoteFile};
+use crate::downloader::{
+    Downloadable, DownloadableItem, PrefetchedFiles, RemoteFile,
+};
 use crate::filters::{ParsedPackageRef, ResolvedFile};
 use crate::http::HttpClient;
 use crate::progress::{ProgressHandle, SyncEvent};
@@ -37,6 +39,8 @@ pub struct PlanParams<'a> {
     pub linux_max_glibc: &'a str,
     pub resolve_workers: usize,
     pub metadata_workers: usize,
+    pub sdist_workers: usize,
+    pub sdist_cache_dir: &'a std::path::Path,
     /// 依赖排除规则（来自 `exclude_packages`）。
     pub exclude: crate::resolver::markers::ExcludePatterns,
     pub targets: Vec<TargetEnv>,
@@ -46,7 +50,7 @@ pub struct PlanParams<'a> {
 #[derive(Debug)]
 pub struct DependencyPlan {
     pub planned_files: Vec<DownloadableItem>,
-    pub prefetched_files: HashMap<(String, String), Vec<u8>>,
+    pub prefetched_files: PrefetchedFiles,
     pub solved_versions: DashMap<String, Vec<Version>>,
 }
 
@@ -85,6 +89,10 @@ fn build_cache(params: &PlanParams<'_>, client: &HttpClient) -> MetadataCache {
     let primary =
         crate::config::mirror::pick_version_metadata_mirror(params.pypi_urls);
     MetadataCache::new(client.clone(), primary, params.metadata_workers)
+        .with_sdist_cache(
+            params.sdist_cache_dir.to_path_buf(),
+            params.sdist_workers,
+        )
 }
 
 fn emit_phase_started(progress: &Option<ProgressHandle>, job_count: usize) {
@@ -171,7 +179,7 @@ async fn build_plan_from_solutions(
         cache,
         &planned_files,
         params.include_source,
-        params.metadata_workers,
+        params.sdist_workers,
     )
     .await?;
     Ok(DependencyPlan {

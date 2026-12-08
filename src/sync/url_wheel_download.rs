@@ -145,26 +145,36 @@ async fn process_single_url_wheel(
         .url
         .get(..7)
         .is_some_and(|p| p.eq_ignore_ascii_case("file://"));
-    let expected_path = parsed.dist_info_dir;
-
     let requires_dist = if is_file_url {
-        read_local_wheel_deps(&spec.url, &expected_path, spec.sha256.as_deref())
-            .await?
-    } else {
-        let bytes =
-            download_wheel_bytes(client, &spec.url, spec.sha256.as_deref())
-                .await?;
-        let dist = spawn_extract_requires_dist(
-            spec.url.clone(),
-            bytes.clone(),
-            expected_path,
+        read_local_wheel_deps(
+            &spec.url,
+            &parsed.dist_info_dir,
+            spec.sha256.as_deref(),
         )
-        .await?;
-        prefetched.insert((parsed.package_name, parsed.filename), bytes);
-        dist
+        .await?
+    } else {
+        read_remote_wheel_deps(client, spec, prefetched, parsed).await?
     };
 
     Ok(crate::wheel_metadata::extract_package_names(&requires_dist))
+}
+
+async fn read_remote_wheel_deps(
+    client: &HttpClient,
+    spec: &crate::config::PackageUrlSpec,
+    prefetched: &mut PrefetchedFiles,
+    parsed: crate::wheel_url::ParsedUrlWheel,
+) -> Result<Vec<String>, ResolveError> {
+    let bytes =
+        download_wheel_bytes(client, &spec.url, spec.sha256.as_deref()).await?;
+    let requires_dist = spawn_extract_requires_dist(
+        spec.url.clone(),
+        bytes.clone(),
+        parsed.dist_info_dir,
+    )
+    .await?;
+    prefetched.insert((parsed.package_name, parsed.filename), bytes.into());
+    Ok(requires_dist)
 }
 
 /// Extract dependency package names from explicit URL wheels and prefetch

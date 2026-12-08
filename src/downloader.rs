@@ -8,7 +8,7 @@ use crate::hex_digest;
 use crate::http::HttpClient;
 use dashmap::DashMap;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use file::{Downloadable, DownloadableItem, ExplicitWheel, RemoteFile};
@@ -25,7 +25,20 @@ pub struct DownloadResult {
     pub warnings: Vec<String>,
 }
 
-pub type PrefetchedFiles = std::collections::HashMap<(String, String), Vec<u8>>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrefetchedFile {
+    Bytes(Vec<u8>),
+    Path(PathBuf),
+}
+
+impl From<Vec<u8>> for PrefetchedFile {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
+pub type PrefetchedFiles =
+    std::collections::HashMap<(String, String), PrefetchedFile>;
 
 pub use batch::{BatchDownloader, DownloadPolicy};
 
@@ -68,18 +81,21 @@ pub fn backfill_one_target(
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-async fn write_atomic(dest_path: &Path, bytes: &[u8]) -> (bool, String) {
-    if let Some(parent) = dest_path.parent() {
-        let _ = tokio::fs::create_dir_all(parent).await;
-    }
+pub(crate) fn temporary_path(dest_path: &Path) -> PathBuf {
     let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let file_name = dest_path
         .file_name()
         .map(|s| s.to_string_lossy())
         .unwrap_or_default();
-    let tmp =
-        dest_path.with_file_name(format!("{file_name}.{pid}.{counter}.tmp"));
+    dest_path.with_file_name(format!("{file_name}.{pid}.{counter}.tmp"))
+}
+
+async fn write_atomic(dest_path: &Path, bytes: &[u8]) -> (bool, String) {
+    if let Some(parent) = dest_path.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    let tmp = temporary_path(dest_path);
     if let Err(e) = tokio::fs::write(&tmp, bytes).await {
         return (false, format!("写入: {e}"));
     }

@@ -1,23 +1,24 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
 
 use futures::{StreamExt, stream};
 use uv_pep440::Version;
 
-use crate::downloader::DownloadableItem;
+use crate::downloader::{DownloadableItem, PrefetchedFile, PrefetchedFiles};
 use crate::http::HttpClient;
 
 use super::error::ResolveError;
 use super::metadata::MetadataCache;
 use super::metadata_types::MetadataError;
+pub use super::sdist::download_sdist_to;
+use super::sdist::{cache_file_path, extract_pyproject_from_sdist};
 
-const PYPROJECT_FILE_NAME: &str = "pyproject.toml";
 const SDIST_KIND: &str = "sdist";
 
 #[derive(Debug, Clone)]
 pub struct PrefetchedSdist {
     pub filename: String,
-    pub bytes: Vec<u8>,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -35,17 +36,19 @@ struct SdistCandidate {
 pub async fn probe_build_requires_from_version_json(
     client: &HttpClient,
     version_json: &serde_json::Value,
+    cache_dir: &Path,
 ) -> Result<BuildRequiresProbe, String> {
     let Some(candidate) = find_sdist_candidate(version_json) else {
         return Ok(empty_probe());
     };
-    let bytes = download_sdist(client, &candidate.url).await?;
+    let path = cache_file_path(cache_dir, &candidate.filename)?;
+    download_sdist_to(client, &candidate.url, &path).await?;
     let prefetched = PrefetchedSdist {
         filename: candidate.filename.clone(),
-        bytes,
+        path,
     };
     let Some(pyproject) =
-        extract_pyproject_from_sdist(&prefetched.bytes, &candidate.filename)?
+        extract_pyproject_from_sdist(&prefetched.path, &candidate.filename)?
     else {
         return Ok(BuildRequiresProbe {
             requirements: Vec::new(),
@@ -83,92 +86,6 @@ fn find_sdist_candidate(
         });
     }
     None
-}
-
-pub async fn download_sdist(
-    client: &HttpClient,
-    url: &str,
-) -> Result<Vec<u8>, String> {
-    client
-        .get_bytes(url)
-        .await
-        .map_err(|e| format!("下载源码包失败: {e}"))
-}
-
-fn extract_pyproject_from_sdist(
-    bytes: &[u8],
-    filename: &str,
-) -> Result<Option<String>, String> {
-    if filename.ends_with(".zip") {
-        return extract_pyproject_from_zip(bytes);
-    }
-    if filename.ends_with(".tar.gz")
-        || filename.ends_with(".tgz")
-        || filename.ends_with(".tar")
-    {
-        return extract_pyproject_from_tar(bytes, filename);
-    }
-    Err(format!("不支持的源码包格式: {filename}"))
-}
-
-fn extract_pyproject_from_zip(bytes: &[u8]) -> Result<Option<String>, String> {
-    let reader = Cursor::new(bytes);
-    let mut archive = zip::ZipArchive::new(reader)
-        .map_err(|e| format!("zip 解包失败: {e}"))?;
-    for index in 0..archive.len() {
-        let mut file = archive
-            .by_index(index)
-            .map_err(|e| format!("zip 读取条目失败: {e}"))?;
-        if !is_pyproject_entry(file.name()) {
-            continue;
-        }
-        let mut content = String::new();
-        file.read_to_string(&mut content)
-            .map_err(|e| format!("读取 pyproject.toml 失败: {e}"))?;
-        return Ok(Some(content));
-    }
-    Ok(None)
-}
-
-fn extract_pyproject_from_tar(
-    bytes: &[u8],
-    filename: &str,
-) -> Result<Option<String>, String> {
-    let cursor = Cursor::new(bytes);
-    if filename.ends_with(".tar") {
-        return extract_pyproject_from_tar_archive(tar::Archive::new(cursor));
-    }
-    let decoder = flate2::read::GzDecoder::new(cursor);
-    extract_pyproject_from_tar_archive(tar::Archive::new(decoder))
-}
-
-fn extract_pyproject_from_tar_archive<R>(
-    mut archive: tar::Archive<R>,
-) -> Result<Option<String>, String>
-where
-    R: Read,
-{
-    let entries = archive
-        .entries()
-        .map_err(|e| format!("tar 读取条目失败: {e}"))?;
-    for entry in entries {
-        let mut file = entry.map_err(|e| format!("tar 条目读取失败: {e}"))?;
-        let path = file.path().map_err(|e| format!("tar 路径读取失败: {e}"))?;
-        if !is_pyproject_entry(
-            path.as_ref().as_os_str().to_string_lossy().as_ref(),
-        ) {
-            continue;
-        }
-        let mut content = String::new();
-        file.read_to_string(&mut content)
-            .map_err(|e| format!("读取 pyproject.toml 失败: {e}"))?;
-        return Ok(Some(content));
-    }
-    Ok(None)
-}
-
-fn is_pyproject_entry(path: &str) -> bool {
-    path.rsplit(['/', '\\']).next() == Some(PYPROJECT_FILE_NAME)
 }
 
 fn parse_build_requires_from_pyproject(
@@ -219,18 +136,18 @@ pub(crate) struct PlannedSdist {
 async fn prefetch_one_sdist(
     cache: &MetadataCache,
     job: &PlannedSdist,
-) -> Result<Option<((String, String), Vec<u8>)>, ResolveError> {
+) -> Result<Option<((String, String), PrefetchedFile)>, ResolveError> {
     let package = job.package.clone();
     let result = handle_planned_sdist(cache, job).await?;
-    Ok(result.map(|p| ((package, p.filename), p.bytes)))
+    Ok(result.map(|p| ((package, p.filename), PrefetchedFile::Path(p.path))))
 }
 
 pub(crate) async fn collect_prefetched_sdists(
     cache: &MetadataCache,
     planned_files: &[DownloadableItem],
     include_source: bool,
-    metadata_workers: usize,
-) -> Result<HashMap<(String, String), Vec<u8>>, ResolveError> {
+    sdist_workers: usize,
+) -> Result<PrefetchedFiles, ResolveError> {
     if !include_source {
         return Ok(HashMap::new());
     }
@@ -240,17 +157,17 @@ pub(crate) async fn collect_prefetched_sdists(
     }
     let results = stream::iter(jobs)
         .map(|job| async move { prefetch_one_sdist(cache, &job).await })
-        .buffer_unordered(metadata_workers)
+        .buffer_unordered(sdist_workers.max(1))
         .collect::<Vec<_>>()
         .await;
     let mut prefetched = HashMap::new();
-    for (key, bytes) in results
+    for (key, file) in results
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .flatten()
     {
-        prefetched.insert(key, bytes);
+        prefetched.insert(key, file);
     }
     Ok(prefetched)
 }
@@ -313,7 +230,15 @@ async fn handle_planned_sdist(
             );
             Ok(None)
         }
-        Err(err) => Err(err.into()),
+        Err(err) => {
+            tracing::warn!(
+                "  ! {}@{} 获取源码包编译依赖失败，已跳过: {}",
+                job.package,
+                job.version,
+                err
+            );
+            Ok(None)
+        }
     }
 }
 

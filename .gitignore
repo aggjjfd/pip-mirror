@@ -12,10 +12,16 @@ env/
 # Downloaded packages (not source code)
 packages/
 incremental/
+.sdist-cache/
 mirror.tar.gz
 mirror.tar.zst
 mirror.sha256
 state.json
+
+# 交付包与解析清单（由 make release / sync 生成）
+dist/
+pip-mirror.lock
+pip-mirror.lock.old
 
 # Secrets
 .env

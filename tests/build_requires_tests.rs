@@ -1,6 +1,6 @@
 use pip_mirror::http::HttpClient;
 use pip_mirror::resolver::build_requires::{
-    download_sdist, probe_build_requires_from_version_json,
+    download_sdist_to, probe_build_requires_from_version_json,
 };
 
 fn test_client() -> HttpClient {
@@ -11,7 +11,10 @@ fn test_client() -> HttpClient {
 async fn test_download_sdist_error_does_not_leak_credentials() {
     let client = test_client();
     let url = "http://user:pass@127.0.0.1:1/pkg-1.0.tar.gz?token=secret";
-    let err = download_sdist(&client, url).await.expect_err("should fail");
+    let tmp = tempfile::tempdir().unwrap();
+    let err = download_sdist_to(&client, url, &tmp.path().join("pkg.tar.gz"))
+        .await
+        .expect_err("should fail");
     assert!(
         !err.contains("user:pass"),
         "error leaked credentials: {err}"
@@ -29,9 +32,14 @@ async fn test_probe_build_requires_sdist_url_error_does_not_leak_credentials() {
             "url": "http://user:pass@127.0.0.1:1/pkg-1.0.tar.gz?token=secret",
         }]
     });
-    let err = probe_build_requires_from_version_json(&client, &version_json)
-        .await
-        .expect_err("should fail");
+    let tmp = tempfile::tempdir().unwrap();
+    let err = probe_build_requires_from_version_json(
+        &client,
+        &version_json,
+        tmp.path(),
+    )
+    .await
+    .expect_err("should fail");
     assert!(
         !err.contains("user:pass"),
         "error leaked credentials: {err}"
@@ -77,7 +85,8 @@ async fn test_download_sdist_bytes_error_does_not_leak_credentials() {
         "http://user:pass@127.0.0.1:{}/pkg-1.0.tar.gz?token=secret",
         port
     );
-    let err = download_sdist(&client, &url)
+    let tmp = tempfile::tempdir().unwrap();
+    let err = download_sdist_to(&client, &url, &tmp.path().join("pkg.tar.gz"))
         .await
         .expect_err("should fail");
     assert!(

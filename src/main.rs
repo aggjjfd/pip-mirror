@@ -30,6 +30,12 @@ enum Command {
         /// 仅解析依赖，不下载文件
         #[arg(long)]
         dry_run: bool,
+        /// 只解析并写入 pip-mirror.lock，不下载文件
+        #[arg(long, conflicts_with_all = ["from_lock", "dry_run"])]
+        resolve_only: bool,
+        /// 跳过解析，从已有 lock 文件下载
+        #[arg(long, value_name = "PATH", conflicts_with = "resolve_only")]
+        from_lock: Option<PathBuf>,
     },
     /// 全量同步: 清空仓库 → 重拉 → 产 mirror.tar.zst + mirror.sha256
     SyncFull {
@@ -42,6 +48,12 @@ enum Command {
         /// 仅解析依赖，不下载文件
         #[arg(long)]
         dry_run: bool,
+        /// 只解析并写入 pip-mirror.lock，不下载文件
+        #[arg(long, conflicts_with_all = ["from_lock", "dry_run"])]
+        resolve_only: bool,
+        /// 跳过解析，从已有 lock 文件下载
+        #[arg(long, value_name = "PATH", conflicts_with = "resolve_only")]
+        from_lock: Option<PathBuf>,
     },
     /// 启动 HTTP 服务 (PEP 503/691)
     Serve {
@@ -74,25 +86,42 @@ enum Command {
         #[arg(short = 'o', long, default_value = "pip-mirror.toml")]
         output: PathBuf,
     },
+    /// 打包已下载的仓库：重建索引，产出 mirror.tar.zst + mirror.sha256
+    Pack {
+        #[arg(short = 'c', long)]
+        config: Option<PathBuf>,
+    },
 }
 
 async fn cmd_sync_d(
     c: Option<PathBuf>,
     p: Option<Vec<String>>,
-    nd: bool,
-    dr: bool,
+    options: pip_mirror::sync_cmd::SyncOptions,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    cmd_sync(c.as_deref(), p, nd, dr, verbose).await
+    cmd_sync(c.as_deref(), p, options, verbose).await
 }
 async fn cmd_sync_full_d(
     c: Option<PathBuf>,
     p: Option<Vec<String>>,
-    nd: bool,
-    dr: bool,
+    options: pip_mirror::sync_cmd::SyncOptions,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    cmd_sync_full(c.as_deref(), p, nd, dr, verbose).await
+    cmd_sync_full(c.as_deref(), p, options, verbose).await
+}
+
+fn sync_options(
+    no_deps: bool,
+    dry_run: bool,
+    resolve_only: bool,
+    from_lock: Option<PathBuf>,
+) -> pip_mirror::sync_cmd::SyncOptions {
+    pip_mirror::sync_cmd::SyncOptions {
+        no_deps,
+        dry_run,
+        resolve_only,
+        from_lock,
+    }
 }
 async fn cmd_serve_d(
     c: Option<PathBuf>,
@@ -111,9 +140,17 @@ async fn try_sync(
         packages,
         no_deps,
         dry_run,
+        resolve_only,
+        from_lock,
     } = cmd
     {
-        return cmd_sync_d(config, packages, no_deps, dry_run, verbose).await;
+        return cmd_sync_d(
+            config,
+            packages,
+            sync_options(no_deps, dry_run, resolve_only, from_lock),
+            verbose,
+        )
+        .await;
     }
     try_sync_full(cmd, verbose).await
 }
@@ -126,10 +163,17 @@ async fn try_sync_full(
         packages,
         no_deps,
         dry_run,
+        resolve_only,
+        from_lock,
     } = cmd
     {
-        return cmd_sync_full_d(config, packages, no_deps, dry_run, verbose)
-            .await;
+        return cmd_sync_full_d(
+            config,
+            packages,
+            sync_options(no_deps, dry_run, resolve_only, from_lock),
+            verbose,
+        )
+        .await;
     }
     try_serve(cmd, verbose).await
 }
@@ -174,6 +218,13 @@ async fn try_init(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
     if let Command::Init { output } = cmd {
         return cmd_init(&output);
     }
+    try_pack(cmd).await
+}
+
+async fn try_pack(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
+    if let Command::Pack { config } = cmd {
+        return cmd_pack(config.as_deref()).await;
+    }
     Ok(())
 }
 
@@ -210,6 +261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 // ── command implementations ──
 
+use pip_mirror::pack_cmd::cmd_pack;
 use pip_mirror::sync_cmd::{cmd_import_incremental, cmd_sync, cmd_sync_full};
 
 async fn cmd_serve(
@@ -285,6 +337,7 @@ index_url = "https://mirrors.ustc.edu.cn/pypi/simple"
 include_source = false
 resolve_workers = 8
 metadata_workers = 32
+sdist_workers = 2
 download_workers = 8
 top_versions_per_package = 5
 adjacent_versions_per_side = 2

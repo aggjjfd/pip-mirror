@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-08
+
+### Features
+
+- 普通同步自动生成 `pip-mirror.lock`，支持 `--resolve-only` 与 `--from-lock` 分阶段执行
+- 源码包预取改为流式落盘缓存，独立 `sdist_workers` 并发并允许单包失败降级
+- 使用 uv 的 PEP 440/508 与平台标签解析，增加 Linux aarch64 目标和 `exclude_packages`
+- 镜像池按请求轮转，前端复制按钮修复
+- 新增 systemd 离线交付包，固定版本、非 root 运行、启动零互联网请求
+
 ## [1.2.0] - 2026-06-23
 
 ### Features

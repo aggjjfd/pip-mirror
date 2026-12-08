@@ -8,6 +8,7 @@ pub mod metadata_types;
 pub mod plan;
 pub mod pubgrub;
 pub mod resolve;
+pub(crate) mod sdist;
 pub mod solve;
 pub(crate) mod solve_cache;
 pub mod types;

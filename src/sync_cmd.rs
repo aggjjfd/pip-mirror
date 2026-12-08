@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tracing::info;
 
@@ -67,17 +67,31 @@ fn build_sync_client(
         .build()?)
 }
 
+#[derive(Clone, Default)]
+pub struct SyncOptions {
+    pub no_deps: bool,
+    pub dry_run: bool,
+    pub resolve_only: bool,
+    pub from_lock: Option<PathBuf>,
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_sync_pipeline(
     config: &Config,
     pkgs: &[PackageSpec],
-    no_deps: bool,
-    dry_run: bool,
+    options: &SyncOptions,
+    lock_path: &Path,
+    clean_repository: bool,
     progress: crate::progress::ProgressHandle,
 ) -> Result<crate::sync::phases::SyncOutcome, Box<dyn std::error::Error>> {
     let client = build_sync_client(config)?;
     crate::sync::SyncPipeline::new(config, client, pkgs)
-        .no_deps(no_deps)
-        .dry_run(dry_run)
+        .no_deps(options.no_deps)
+        .dry_run(options.dry_run)
+        .resolve_only(options.resolve_only)
+        .from_lock(options.from_lock.clone())
+        .lock_path(lock_path.to_path_buf())
+        .clean_repository(clean_repository)
         .download_python_builds(true)
         .run(Some(progress))
         .await
@@ -87,21 +101,22 @@ async fn run_sync_pipeline(
 async fn perform_sync(
     config: Config,
     pkgs: Vec<PackageSpec>,
-    no_deps: bool,
-    dry_run: bool,
+    options: SyncOptions,
+    lock_path: PathBuf,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     crate::progress::run_with_progress(verbose, |progress| async move {
         let outcome = run_sync_pipeline(
             &config,
             &pkgs,
-            no_deps,
-            dry_run,
+            &options,
+            &lock_path,
+            false,
             progress.clone(),
         )
         .await?;
 
-        if !dry_run {
+        if !options.dry_run && !options.resolve_only {
             do_incremental_pack(&config, outcome.downloaded).await?;
         }
         Ok::<(), Box<dyn std::error::Error>>(())
@@ -112,30 +127,30 @@ async fn perform_sync(
 pub async fn cmd_sync(
     config_path: Option<&Path>,
     packages: Option<Vec<String>>,
-    no_deps: bool,
-    dry_run: bool,
+    options: SyncOptions,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_path)?;
     let pkgs = load_packages(&config, packages)?;
     info!("增量同步: {} 个包", pkgs.len());
-    std::fs::create_dir_all(&config.repository_dir)?;
-    perform_sync(config, pkgs, no_deps, dry_run, verbose).await
+    if !options.resolve_only {
+        std::fs::create_dir_all(&config.repository_dir)?;
+    }
+    let lock_path = crate::lock::default_path(config_path);
+    perform_sync(config, pkgs, options, lock_path, verbose).await
 }
 
 async fn run_sync_full_inner(
     config: Config,
     pkgs: Vec<PackageSpec>,
-    no_deps: bool,
-    dry_run: bool,
+    options: SyncOptions,
+    lock_path: PathBuf,
     progress: crate::progress::ProgressHandle,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if !dry_run {
-        crate::sync::clean_repo(&config.repository_dir)?;
-    }
     let _outcome =
-        run_sync_pipeline(&config, &pkgs, no_deps, dry_run, progress).await?;
-    if !dry_run {
+        run_sync_pipeline(&config, &pkgs, &options, &lock_path, true, progress)
+            .await?;
+    if !options.dry_run && !options.resolve_only {
         crate::sync::finalize_mirror(&config.repository_dir).await?;
     }
     Ok(())
@@ -144,12 +159,12 @@ async fn run_sync_full_inner(
 async fn perform_sync_full(
     config: Config,
     pkgs: Vec<PackageSpec>,
-    no_deps: bool,
-    dry_run: bool,
+    options: SyncOptions,
+    lock_path: PathBuf,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     crate::progress::run_with_progress(verbose, |progress| async move {
-        run_sync_full_inner(config, pkgs, no_deps, dry_run, progress).await
+        run_sync_full_inner(config, pkgs, options, lock_path, progress).await
     })
     .await
 }
@@ -157,14 +172,14 @@ async fn perform_sync_full(
 pub async fn cmd_sync_full(
     config_path: Option<&Path>,
     packages: Option<Vec<String>>,
-    no_deps: bool,
-    dry_run: bool,
+    options: SyncOptions,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_path)?;
     let pkgs = load_packages(&config, packages)?;
     info!("全量同步: {} 个包", pkgs.len());
-    perform_sync_full(config, pkgs, no_deps, dry_run, verbose).await
+    let lock_path = crate::lock::default_path(config_path);
+    perform_sync_full(config, pkgs, options, lock_path, verbose).await
 }
 
 fn emit_import_started(

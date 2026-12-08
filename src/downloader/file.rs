@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use type_state_builder::TypeStateBuilder;
 
 use crate::redact::redact_url_for_display;
@@ -19,7 +20,7 @@ pub trait Downloadable: Send + Sync + std::fmt::Debug {
 }
 
 /// A file discovered via PyPI JSON API.
-#[derive(Clone, TypeStateBuilder)]
+#[derive(Clone, Serialize, Deserialize, TypeStateBuilder)]
 #[builder(impl_into)]
 pub struct RemoteFile {
     #[builder(required)]
@@ -90,7 +91,7 @@ impl fmt::Debug for RemoteFile {
 }
 
 /// A wheel explicitly provided by the user via URL.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ExplicitWheel {
     pub filename: String,
     pub url: String,
@@ -152,7 +153,8 @@ impl fmt::Debug for ExplicitWheel {
 }
 
 /// Either a PyPI-discovered file or a user-provided explicit wheel.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
 pub enum DownloadableItem {
     Remote(RemoteFile),
     Explicit(ExplicitWheel),

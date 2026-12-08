@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub mod validator;
 
 const DEFAULT_INCLUDE_SOURCE: bool = false;
 const DEFAULT_RESOLVE_WORKERS: usize = 8;
 const DEFAULT_METADATA_WORKERS: usize = 32;
+const DEFAULT_SDIST_WORKERS: usize = 2;
 const DEFAULT_DOWNLOAD_WORKERS: usize = 8;
 const DEFAULT_TOP_VERSIONS_PER_PACKAGE: usize = 5;
 const DEFAULT_ADJACENT_VERSIONS_PER_SIDE: usize = 2;
@@ -17,8 +18,8 @@ const DEFAULT_SERVER_HOST: &str = "127.0.0.1";
 /// 用户配置的一个解析目标。
 /// python: Python 版本号，如 "3.10" 或 "3.10.0"
 /// os:     操作系统，支持 "linux" / "windows"
-/// arch:   架构，支持 "x64" / "x86"
-#[derive(Debug, Clone, Deserialize)]
+/// arch:   架构，支持 "x64" / "x86" / "aarch64"
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetSpec {
     pub python: String,
@@ -26,14 +27,14 @@ pub struct TargetSpec {
     pub arch: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PackageSpec {
     Name(String),
     Url(PackageUrlSpec),
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackageUrlSpec {
     pub url: String,
@@ -87,6 +88,8 @@ pub struct Config {
     pub resolve_workers: usize,
     #[serde(default = "default_metadata_workers")]
     pub metadata_workers: usize,
+    #[serde(default = "default_sdist_workers")]
+    pub sdist_workers: usize,
     #[serde(default = "default_download_workers")]
     pub download_workers: usize,
     #[serde(default = "default_top_versions_per_package")]
@@ -130,6 +133,9 @@ fn default_resolve_workers() -> usize {
 }
 fn default_metadata_workers() -> usize {
     DEFAULT_METADATA_WORKERS
+}
+fn default_sdist_workers() -> usize {
+    DEFAULT_SDIST_WORKERS
 }
 fn default_download_workers() -> usize {
     DEFAULT_DOWNLOAD_WORKERS
@@ -274,6 +280,7 @@ impl Default for Config {
             include_source: default_include_source(),
             resolve_workers: default_resolve_workers(),
             metadata_workers: default_metadata_workers(),
+            sdist_workers: default_sdist_workers(),
             download_workers: default_download_workers(),
             top_versions_per_package: default_top_versions_per_package(),
             adjacent_versions_per_side: default_adjacent_versions_per_side(),

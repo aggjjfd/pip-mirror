@@ -20,6 +20,23 @@ impl PlanPhase {
         no_deps: bool,
         progress: Option<ProgressHandle>,
     ) -> Result<DependencyPlan, SyncError> {
+        let cache_dir =
+            config.repository_dir.join(crate::lock::SDIST_CACHE_DIR);
+        Self::run_with_sdist_cache(
+            config, client, pkgs, no_deps, &cache_dir, progress,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_with_sdist_cache(
+        config: &Config,
+        client: &HttpClient,
+        pkgs: &[PackageSpec],
+        no_deps: bool,
+        sdist_cache_dir: &std::path::Path,
+        progress: Option<ProgressHandle>,
+    ) -> Result<DependencyPlan, SyncError> {
         let (mut name_pkgs, url_pkgs) =
             crate::sync::url_wheel::split_package_specs(pkgs);
 
@@ -47,6 +64,7 @@ impl PlanPhase {
             &name_pkgs,
             &version_specs,
             no_deps,
+            sdist_cache_dir,
             progress,
         )
         .await?;
@@ -72,6 +90,7 @@ async fn build_plan(
     name_pkgs: &[String],
     version_specs: &std::collections::HashMap<String, Option<String>>,
     no_deps: bool,
+    sdist_cache_dir: &std::path::Path,
     progress: Option<ProgressHandle>,
 ) -> Result<DependencyPlan, ResolveError> {
     if no_deps {
@@ -94,6 +113,8 @@ async fn build_plan(
         linux_max_glibc: &config.linux_max_glibc,
         resolve_workers: config.resolve_workers,
         metadata_workers: config.metadata_workers,
+        sdist_workers: config.sdist_workers,
+        sdist_cache_dir,
         exclude: crate::resolver::markers::ExcludePatterns::new(
             &config.exclude_packages,
         ),

@@ -12,6 +12,7 @@ use crate::downloader::DownloadableItem;
 use crate::progress::{ProgressHandle, SyncEvent};
 
 /// 同步流水线执行结果。
+#[derive(Default)]
 pub struct SyncOutcome {
     pub downloaded: Vec<DownloadableItem>,
     pub skipped: Vec<DownloadableItem>,

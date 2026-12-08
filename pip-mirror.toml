@@ -379,8 +379,6 @@ packages = [
     "wandb",
     "onnx",
     "onnxruntime",
-    "tensorflow",
-    "keras",
     "faiss-cpu",
     "hnswlib",
     "annoy",
@@ -460,6 +458,9 @@ resolve_workers = 4
 # 元数据获取并发数（同时进行的 HTTP 请求数）
 metadata_workers = 8
 
+# 源码包预取并发数（大文件，独立于元数据并发）
+sdist_workers = 2
+
 # 文件下载并发数
 download_workers = 4
 
@@ -471,15 +472,25 @@ adjacent_versions_per_side = 3
 # 被排除的包不会被下载，其依赖树也不会展开。顶层 packages 里显式写出的包
 # 不受影响——它们由求解根直接注入，不走依赖解析这条路径。
 #
-# 这里排除的是 NVIDIA CUDA 运行时。torch 在 Linux 上无条件声明了
-# cuda-toolkit / nvidia-cudnn / triton 等依赖（只判 platform_system，不判架构），
-# 一套下来约 20 GiB。昇腾 NPU 走华为 CANN 版 torch + torch-npu，PyPI 上这份
-# CUDA 运行时用不上。
+# 排除规则（支持 * 通配，匹配归一化后的包名）。
+#
+# 顶层 packages 中的包不受影响，因此需排除的包不能同时写在顶层。
+#
+# nvidia-* / cuda-* / triton*：torch 的 CUDA 运行时依赖，约 20 GiB。
+# 昇腾 NPU 使用 CANN 版 torch-npu，不使用这部分。
+#
+# tensorflow* / tf-* / keras* / tensorboard*：TensorFlow 生态。
+# 团队只用 PyTorch，NPU 侧为 aarch64 + torch-npu。单版本 x86_64 wheel
+# 为 550~640 MiB，多版本多 target 累计约 4.7 GiB。
 exclude_packages = [
     "nvidia-*",
     "cuda-*",
     "cuda_*",
     "triton*",
+    "tensorflow*",
+    "tf-*",
+    "keras*",
+    "tensorboard*",
 ]
 
 # 每个包保留的最新版本数
