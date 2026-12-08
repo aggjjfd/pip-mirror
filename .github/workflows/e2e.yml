@@ -260,6 +260,42 @@ jobs:
           fi
           echo "能力覆盖通过: marker / aarch64 / 多镜像"
 
+      - name: '能力覆盖 — exclude_packages 依赖剪枝'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/exclude-case
+          cat > exclude-case.toml <<'TOML'
+          packages = ["requests"]
+          targets = [{ python = "3.12", os = "linux", arch = "x64" }]
+          # requests 正常会拉起 urllib3 / idna / charset-normalizer
+          exclude_packages = ["urllib3", "charset-normalizer"]
+          pypi_urls = ["https://pypi.org"]
+          repository_dir = "/tmp/exclude-case/packages"
+          incremental_dir = "/tmp/exclude-case/incremental"
+          resolve_workers = 4
+          metadata_workers = 8
+          TOML
+          $PIP_MIRROR_BIN sync -c exclude-case.toml --dry-run 2>&1 | tee exclude-case.log
+          if grep -qiE 'INFO +urllib3 ' exclude-case.log; then
+            echo "BUG: urllib3 已被 exclude_packages 排除，却仍出现在待下载清单"
+            grep -i 'urllib3' exclude-case.log
+            exit 1
+          fi
+          if grep -qiE 'INFO +charset-normalizer ' exclude-case.log; then
+            echo "BUG: charset-normalizer 已被排除，却仍出现在待下载清单"
+            exit 1
+          fi
+          # 未排除的依赖必须还在，防止把整棵依赖树都剪没了
+          grep -qiE 'INFO +requests ' exclude-case.log || {
+            echo "BUG: requests 本体不应被排除"
+            exit 1
+          }
+          grep -qiE 'INFO +idna ' exclude-case.log || {
+            echo "BUG: idna 未被排除，应仍在清单中"
+            exit 1
+          }
+          echo "能力覆盖通过: exclude_packages"
+
       - name: '外网机 — 模拟清包留库（仅保留 .store.db + .access_log.db）'
         run: |
           set -euo pipefail
