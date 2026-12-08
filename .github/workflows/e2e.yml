@@ -276,21 +276,24 @@ jobs:
           metadata_workers = 8
           TOML
           $PIP_MIRROR_BIN sync -c exclude-case.toml --dry-run 2>&1 | tee exclude-case.log
-          if grep -qiE 'INFO +urllib3 ' exclude-case.log; then
+          # 去掉 ANSI 转义码后再断言，避免颜色码干扰匹配
+          sed 's/\x1b\[[0-9;]*m//g' exclude-case.log > exclude-case.plain.log
+          if grep -qiE '[[:space:]]urllib3[[:space:]]' exclude-case.plain.log; then
             echo "BUG: urllib3 已被 exclude_packages 排除，却仍出现在待下载清单"
-            grep -i 'urllib3' exclude-case.log
+            grep -i 'urllib3' exclude-case.plain.log
             exit 1
           fi
-          if grep -qiE 'INFO +charset-normalizer ' exclude-case.log; then
+          if grep -qiE '[[:space:]]charset-normalizer[[:space:]]' exclude-case.plain.log; then
             echo "BUG: charset-normalizer 已被排除，却仍出现在待下载清单"
+            grep -i 'charset-normalizer' exclude-case.plain.log
             exit 1
           fi
           # 未排除的依赖必须还在，防止把整棵依赖树都剪没了
-          grep -qiE 'INFO +requests ' exclude-case.log || {
+          grep -qi 'requests-' exclude-case.plain.log || {
             echo "BUG: requests 本体不应被排除"
             exit 1
           }
-          grep -qiE 'INFO +idna ' exclude-case.log || {
+          grep -qi 'idna-' exclude-case.plain.log || {
             echo "BUG: idna 未被排除，应仍在清单中"
             exit 1
           }
