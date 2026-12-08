@@ -257,6 +257,8 @@ packages = [
     "dpkt",
     "pyshark",
     "mitmproxy",
+    # 浏览器自动化 + 收发数据包，自带 CDP 控制，无需 webdriver
+    "DrissionPage",
     "dnspython",
     "netifaces",
     "impacket",
