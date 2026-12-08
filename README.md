@@ -97,23 +97,19 @@ packages = [
 ./target/x86_64-unknown-linux-musl/release/pip-mirror sync-full -c pip-mirror.toml
 ```
 
-产物：`mirror.tar.zst` + `mirror.sha256`。用途：首次上线、灾备重建、基线重置。
+产物：`mirror.tar.zst` + `mirror.sha256`，以及可用 `pack` 单独重建的仓库索引。
 
-## 2. 制作并部署内网离线包
+## 2. 制作并部署内网离线交付目录
 
-全量数据与 lock 生成后，一键制作 systemd 离线交付包：
+仓库下载完成后，一键产出解压好的 systemd 交付目录：
 
 ```bash
 make release
 ```
 
-产物为 `dist/pip-mirror-<版本>.tar` 与对应 `.sha256`。外层只归档，不重复压缩
-`mirror.tar.zst`；包内包含 musl 静态二进制、systemd unit、`.env.example`、运行配置、
-源码和部署说明。打包会校验镜像 SHA256、静态链接、lock 与目录布局。
+产物为 `dist/pip-mirror-<版本>/`，直接 `cp -a` 到内网目标位置，不再打 tar，也不重复压缩仓库数据。目录内含 musl 静态二进制、systemd unit、`.env.example`、运行配置、源码、部署说明和 `data/packages` 仓库数据。打包会校验 lock 文件完整性、静态链接与目录布局。
 
-内网统一使用 `/var/lib/pip-mirror/{deploy,data,backups}` 布局，以非 root 用户运行，
-启动过程不访问互联网。首次部署、升级、备份与回滚步骤见
-`deploy/systemd/DEPLOYMENT.md`，发布包内附带对应版本说明。
+内网统一使用 `/var/lib/pip-mirror/{deploy,data,backups}` 布局，以非 root 用户运行，启动过程不访问互联网。首次部署、升级、备份与回滚步骤见 `deploy/systemd/DEPLOYMENT.md`，交付目录内附带对应版本说明。
 
 ## 3. 外网机日常增量下载
 
