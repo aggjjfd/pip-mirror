@@ -1,12 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [1.4.0] - 2026-12-14
 
 ### Features
 
-- 增量交付新增一键导出包：`make incremental-bundle` 生成带版本与时间戳的单文件 `.tar.zst`，内含载荷、校验和与部署说明
+- 增量交付新增一键导出包：`make incremental-bundle` 生成带版本与时间戳的单文件 `.tar.zst`，内含静态二进制、unit、配置、源码、部署说明、增量载荷与校验和
+- 全量交付改为单文件 `pip-mirror-<版本>.tar.zst`，顶层目录 `pip-mirror-<版本>/`
+- 内网部署根目录改为 `/root/pip-mirror`，systemd unit 移除屏蔽 `/root` 的 `ProtectHome=true`
+- 升级改为覆盖复制 `deploy/`，保留既有 `.env`
 - 新增并发与超时配置：`runtime_threads`、`http_timeout_secs`、`hash_workers`、`download_python_builds`
 - 修复 `sdist_workers` 在部分解析路径未生效的问题
+- 修复 `deploy/systemd/pip-mirror.toml` 被 `.gitignore` 忽略、未纳入版本控制的问题
 
 ## [1.3.0] - 2026-12-08
 

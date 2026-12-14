@@ -10,4 +10,5 @@ release:
 	python3 scripts/release_systemd.py --target $(TARGET) --output $(OUTPUT)
 
 incremental-bundle:
-	python3 scripts/package_incremental.py --output $(OUTPUT)
+	CARGO_BUILD_JOBS=$${CARGO_BUILD_JOBS:-2} $(CARGO) build --release --target $(TARGET)
+	python3 scripts/package_incremental.py --target $(TARGET) --output $(OUTPUT)

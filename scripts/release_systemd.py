@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""制作 systemd 离线交付目录：直接铺开，不打 tar。"""
+"""制作 systemd 离线交付包：单文件 .tar.zst，顶层目录带应用名与版本号。"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = "pip-mirror"
-DEPLOY_ROOT = Path("/var/lib/pip-mirror")
+DEPLOY_ROOT = Path("/root/pip-mirror")
 RUN_USER = (961, 961)
 SOURCE_FILES = [
     "Cargo.toml",
@@ -119,56 +121,126 @@ def fix_ownership(stage: Path) -> None:
         run("chown", "-R", f"{RUN_USER[0]}:{RUN_USER[1]}", str(path))
 
 
-def verify_stage(stage: Path, version: str) -> None:
+def verify_deploy(deploy: Path, version: str) -> None:
     required = [
-        stage / "deploy" / "bin" / APP,
-        stage / "deploy" / "pip-mirror.service",
-        stage / "deploy" / ".env.example",
-        stage / "deploy" / f"部署说明-{version}.md",
-        stage / "deploy" / "source" / "src" / "main.rs",
+        deploy / "bin" / APP,
+        deploy / "pip-mirror.service",
+        deploy / ".env.example",
+        deploy / f"部署说明-{version}.md",
+        deploy / "source" / "src" / "main.rs",
     ]
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise RuntimeError(f"交付目录缺少文件: {missing}")
-    forbidden = list(stage.rglob(".env"))
+    forbidden = list(deploy.rglob(".env"))
     if forbidden:
         raise RuntimeError(f"交付目录不得包含 .env: {forbidden}")
-    with (stage / "deploy" / "pip-mirror.toml").open("rb") as handle:
+    with (deploy / "pip-mirror.toml").open("rb") as handle:
         config = tomllib.load(handle)
     if config["repository_dir"] != str(DEPLOY_ROOT / "data" / "packages"):
         raise RuntimeError("运行配置的数据目录不正确")
     for name in ["pip-mirror.toml", "pip-mirror.service", ".env.example"]:
-        if "https://" in (stage / "deploy" / name).read_text():
+        text = (deploy / name).read_text()
+        if "https://" in text:
             raise RuntimeError(f"运行配置含外部 HTTPS 地址: {name}")
-    unit = (stage / "deploy" / "pip-mirror.service").read_text()
+        if "/var/lib/pip-mirror" in text:
+            raise RuntimeError(f"运行配置仍指向旧数据目录: {name}")
+    unit = (deploy / "pip-mirror.service").read_text()
     if " serve " not in unit or " sync" in unit:
         raise RuntimeError("systemd 启动命令不是本地 serve")
+    if "ProtectHome=true" in unit:
+        raise RuntimeError("systemd unit 的 ProtectHome=true 会屏蔽 /root")
+
+
+def verify_stage(stage: Path, version: str) -> None:
+    verify_deploy(stage / "deploy", version)
+
+
+def write_sha256(archive: Path) -> Path:
+    digest = hashlib.sha256()
+    with archive.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sha_path = archive.with_name(f"{archive.name}.sha256")
+    sha_path.write_text(f"{digest.hexdigest()}  {archive.name}\n")
+    return sha_path
+
+
+def verify_archive(archive: Path, version: str, with_data: bool) -> None:
+    listing = run("tar", "--zstd", "-tf", str(archive)).stdout.splitlines()
+    bundle_dir = f"{APP}-{version}"
+    prefix = f"{bundle_dir}/"
+    for entry in listing:
+        if entry != bundle_dir and not entry.startswith(prefix):
+            raise RuntimeError(f"归档条目不在顶层目录内: {entry}")
+        if entry.endswith("/.env") or entry == ".env":
+            raise RuntimeError(f"归档不得包含 .env: {entry}")
+        if entry.endswith("/backups") or "/backups/" in entry:
+            raise RuntimeError(f"归档不得包含 backups: {entry}")
+    required = {
+        f"{prefix}deploy/bin/{APP}",
+        f"{prefix}deploy/pip-mirror.service",
+        f"{prefix}deploy/pip-mirror.toml",
+        f"{prefix}deploy/.env.example",
+        f"{prefix}deploy/部署说明-{version}.md",
+        f"{prefix}deploy/source/src/main.rs",
+    }
+    if with_data:
+        required.add(f"{prefix}data/packages/.store.db")
+    if not required.issubset(set(listing)):
+        missing = sorted(required - set(listing))
+        raise RuntimeError(f"交付包缺少文件: {missing}")
+
+
+def make_archive(stage_parent: Path, version: str, archive: Path) -> None:
+    if archive.exists():
+        archive.unlink()
+    run(
+        "tar",
+        "-C",
+        str(stage_parent),
+        "--zstd",
+        "-cf",
+        str(archive),
+        f"{APP}-{version}",
+    )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="制作 pip-mirror systemd 离线交付目录")
+    parser = argparse.ArgumentParser(description="制作 pip-mirror systemd 离线交付包")
     parser.add_argument("--target", default="x86_64-unknown-linux-musl")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
-    parser.add_argument("--skip-data", action="store_true", help="只生成 deploy，跳过仓库数据")
+    parser.add_argument("--skip-data", action="store_true", help="只生成 deploy，跳过仓库数据（测试用）")
     args = parser.parse_args()
     version = app_version()
     binary = verify_binary(args.target)
-    file_count, package_count = verify_repository()
+    if not args.skip_data:
+        file_count, package_count = verify_repository()
+    else:
+        file_count, package_count = 0, 0
 
     dist = args.output
     dist.mkdir(parents=True, exist_ok=True)
-    stage = dist / f"{APP}-{version}"
-    if stage.exists():
-        shutil.rmtree(stage)
-    install_program(stage, binary, version)
-    if args.skip_data:
-        (stage / "data" / "packages").mkdir(parents=True, exist_ok=True)
-    else:
-        install_data(stage)
-    fix_ownership(stage)
-    verify_stage(stage, version)
-    print(f"交付目录: {stage}")
-    print(f"lock 文件 {file_count} 个，顶层包 {package_count} 个")
+    archive = dist / f"{APP}-{version}.tar.zst"
+    staging = Path(tempfile.mkdtemp(prefix=f".{APP}-{version}-", dir=dist))
+    try:
+        stage = staging / f"{APP}-{version}"
+        stage.mkdir()
+        install_program(stage, binary, version)
+        if not args.skip_data:
+            install_data(stage)
+        fix_ownership(stage)
+        verify_stage(stage, version)
+        make_archive(staging, version, archive)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    verify_archive(archive, version, with_data=not args.skip_data)
+    sha_path = write_sha256(archive)
+    size_mb = archive.stat().st_size / 1024 / 1024
+    print(f"交付包: {archive} ({size_mb:.2f} MB)")
+    print(f"校验文件: {sha_path}")
+    if not args.skip_data:
+        print(f"lock 文件 {file_count} 个，顶层包 {package_count} 个")
 
 
 if __name__ == "__main__":

@@ -6,9 +6,9 @@ After=network.target
 Type=simple
 User=pipmirror
 Group=pipmirror
-WorkingDirectory=/var/lib/pip-mirror/deploy
-EnvironmentFile=/var/lib/pip-mirror/deploy/.env
-ExecStart=/var/lib/pip-mirror/deploy/bin/pip-mirror -t ${PIP_MIRROR_THREADS} serve -c /var/lib/pip-mirror/deploy/pip-mirror.toml --host ${PIP_MIRROR_HOST} --port ${PIP_MIRROR_PORT}
+WorkingDirectory=/root/pip-mirror/deploy
+EnvironmentFile=/root/pip-mirror/deploy/.env
+ExecStart=/root/pip-mirror/deploy/bin/pip-mirror -t ${PIP_MIRROR_THREADS} serve -c /root/pip-mirror/deploy/pip-mirror.toml --host ${PIP_MIRROR_HOST} --port ${PIP_MIRROR_PORT}
 Restart=on-failure
 RestartSec=3
 TimeoutStartSec=30
@@ -17,8 +17,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/var/lib/pip-mirror/data
+ReadWritePaths=/root/pip-mirror/data
 UMask=002
 
 [Install]

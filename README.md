@@ -101,17 +101,17 @@ packages = [
 
 产物：`mirror.tar.zst` + `mirror.sha256`，以及可用 `pack` 单独重建的仓库索引。
 
-## 2. 制作并部署内网离线交付目录
+## 2. 制作内网离线交付包
 
-仓库下载完成后，一键产出解压好的 systemd 交付目录：
+仓库下载完成后，一键产出 systemd 离线交付包：
 
 ```bash
 make release
 ```
 
-产物为 `dist/pip-mirror-<版本>/`，直接 `cp -a` 到内网目标位置，不再打 tar，也不重复压缩仓库数据。目录内含 musl 静态二进制、systemd unit、`.env.example`、运行配置、源码、部署说明和 `data/packages` 仓库数据。打包会校验 lock 文件完整性、静态链接与目录布局。
+产物为 `dist/pip-mirror-<版本>.tar.zst` 和同名 `.sha256`，顶层目录 `pip-mirror-<版本>/`，内含 musl 静态二进制、systemd unit、`.env.example`、运行配置、源码、部署说明和 `data/packages` 仓库数据。打包会校验 lock 文件完整性、静态链接、顶层目录与禁止项。
 
-内网统一使用 `/var/lib/pip-mirror/{deploy,data,backups}` 布局，以非 root 用户运行，启动过程不访问互联网。首次部署、升级、备份与回滚步骤见 `deploy/systemd/DEPLOYMENT.md`，交付目录内附带对应版本说明。
+内网项目根固定为 `/root/pip-mirror/{deploy,data,backups}`，以非 root 用户运行，启动过程不访问互联网。首次部署、升级、备份与回滚步骤见 `deploy/systemd/DEPLOYMENT.md`，交付包内附带对应版本说明。
 
 ## 3. 外网机日常增量下载
 
@@ -121,18 +121,11 @@ make release
 
 有新增时会生成 `incremental/incremental_*.tar.zst`；无新增则不产包。
 
-交付给内网时不要直接拷这个载荷，先用 `make incremental-bundle` 封装成单文件导出包，产物在 `dist/`。具体步骤见 `deploy/systemd/DEPLOYMENT.md` 的「增量更新（仅仓库数据）」。
+交付给内网时不要直接拷这个载荷，先用 `make incremental-bundle` 封装成完整增量升级包，产物在 `dist/`。包内含静态二进制、unit、配置、源码、部署说明、增量载荷与校验和。具体步骤见 `deploy/systemd/DEPLOYMENT.md` 的「增量升级包」。
 
-## 4. 内网机导入增量包
+## 4. 内网机增量升级
 
-把导出包拷到内网机，按包内「增量说明」校验并解压后，导入内层载荷：
-
-```bash
-./target/x86_64-unknown-linux-musl/release/pip-mirror import-incremental \
-  ./incremental_20260507_120000.tar.zst -c pip-mirror.toml
-```
-
-导入后会更新仓库与索引，服务无需重启即可对客户端可见。
+把 `pip-mirror-<版本>-incremental-<时间戳>.tar.zst` 及 `.sha256` 放到 `/root/pip-mirror/`，按包内 `deploy/增量说明-<版本>.md` 校验、备份、覆盖 `deploy/`、导入载荷并重启服务。升级包含二进制，需要重启服务，升级后仓库与索引对客户端可见。
 
 ## 5. 客户端使用（内网）
 
@@ -155,9 +148,9 @@ pip install requests
 
 ## 6. 推荐运行节奏
 
-1. 首次：`sync-full` -> 传输 `mirror.tar.zst` -> 内网 `serve`。
-2. 日常：外网 `sync` -> 传输 `incremental_*.tar.zst` -> 内网 `import-incremental`。
-3. 大版本变更或灾备：重新走一次 `sync-full` 全量链路。
+1. 首次：`sync-full` -> `make release` -> 传输 `pip-mirror-<版本>.tar.zst` -> 内网首次部署。
+2. 日常：外网 `sync` -> `make incremental-bundle` -> 传输增量升级包 -> 内网按「增量说明」升级。
+3. 大版本变更或灾备：重新走一次 `sync-full` + `make release` 全量链路。
 
 ## 7. 常用命令
 

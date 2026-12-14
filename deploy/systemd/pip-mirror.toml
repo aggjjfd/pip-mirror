@@ -1,0 +1,21 @@
+packages = []
+repository_dir = "/root/pip-mirror/data/packages"
+incremental_dir = "/root/pip-mirror/data/incremental"
+pypi_url = "http://127.0.0.1:8080"
+index_url = "http://127.0.0.1:8080/simple"
+include_source = true
+resolve_workers = 2
+metadata_workers = 4
+sdist_workers = 2
+download_workers = 2
+server_host = "0.0.0.0"
+server_port = 8080
+targets = [
+    { python = "3.8", os = "windows", arch = "x86" },
+    { python = "3.12", os = "windows", arch = "x64" },
+    { python = "3.12", os = "linux", arch = "x64" },
+    { python = "3.12", os = "linux", arch = "aarch64" },
+]
+
+[uv_embed]
+version = "0.11.14"
