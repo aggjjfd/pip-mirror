@@ -219,7 +219,17 @@ cd pip-mirror-<版本>-incremental-<时间戳>/
 sha256sum -c incremental_<时间戳>.tar.zst.sha256
 ```
 
-导入前备份当前 `.store.db`：
+导入前检查服务与空间：
+
+```bash
+systemctl is-enabled pip-mirror.service
+curl -fsS http://127.0.0.1:8080/simple/ >/dev/null
+df -h /var/lib/pip-mirror/data
+```
+
+服务未启用、索引不可访问或空间不足时先处理，不要继续导入。
+
+备份当前 `.store.db`：
 
 ```bash
 sudo cp -a /var/lib/pip-mirror/data/packages/.store.db \
@@ -241,6 +251,13 @@ curl -fsS http://127.0.0.1:8080/simple/<新增包名>/ | head
 
 端口以 `.env` 的 `PIP_MIRROR_PORT` 为准。
 
+确认导入成功后删除解压目录；外层包移到 `backups/` 归档或按需删除：
+
+```bash
+cd /var/lib/pip-mirror
+rm -rf pip-mirror-<版本>-incremental-<时间戳>
+```
+
 ### 回滚
 
 ```bash
@@ -255,6 +272,7 @@ sudo systemctl start pip-mirror.service
 
 ### 基线约束
 
+- `.store.db` 是增量载荷的一部分，导入会覆盖 `data/packages/.store.db`。这是本流程对“包内不含数据”的例外，导入前必须备份。
 - 增量包内的 `.store.db` 会覆盖内网现有文件，外网基线必须与内网同源；两边不要各自累积不同的增量。
 - `import-incremental --strict` 目前只打印日志，不做完整性校验，不要依赖。
 - 导入前确认 `data/` 剩余空间足够容纳新 wheel。
