@@ -52,8 +52,12 @@ pub async fn build_top_only_plan(
     version_specs: &std::collections::HashMap<String, Option<String>>,
 ) -> Result<DependencyPlan, ResolveError> {
     let base_url = config.version_metadata_mirror();
-    let cache =
-        MetadataCache::new(client.clone(), base_url, config.metadata_workers);
+    let cache = MetadataCache::new(
+        client.clone(),
+        base_url,
+        config.metadata_workers,
+        config.sdist_workers,
+    );
     let targets =
         crate::resolver::types::TargetEnv::from_specs(&config.targets);
     let selector = FileSelector::builder()

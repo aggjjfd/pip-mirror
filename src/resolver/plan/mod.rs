@@ -91,11 +91,16 @@ fn pkg_refs_to_extras(
 fn build_cache(params: &PlanParams<'_>, client: &HttpClient) -> MetadataCache {
     let primary =
         crate::config::mirror::pick_version_metadata_mirror(params.pypi_urls);
-    MetadataCache::new(client.clone(), primary, params.metadata_workers)
-        .with_sdist_cache(
-            params.sdist_cache_dir.to_path_buf(),
-            params.sdist_workers,
-        )
+    MetadataCache::new(
+        client.clone(),
+        primary,
+        params.metadata_workers,
+        params.sdist_workers,
+    )
+    .with_sdist_cache(
+        params.sdist_cache_dir.to_path_buf(),
+        params.sdist_workers,
+    )
 }
 
 fn emit_phase_started(progress: &Option<ProgressHandle>, job_count: usize) {

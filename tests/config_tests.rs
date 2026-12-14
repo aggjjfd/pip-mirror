@@ -400,3 +400,28 @@ fn test_config_error_debug_redacts_credentials() {
         "Debug output leaked token: {debug}"
     );
 }
+
+#[test]
+fn test_config_tuning_defaults() {
+    let cfg: Config = toml::from_str("packages = []").expect("parse ok");
+    assert_eq!(cfg.runtime_threads, None);
+    assert_eq!(cfg.http_timeout_secs, 300);
+    assert_eq!(cfg.hash_workers, 8);
+    assert!(cfg.download_python_builds);
+}
+
+#[test]
+fn test_config_tuning_overrides() {
+    let toml = r#"
+packages = []
+runtime_threads = 12
+http_timeout_secs = 120
+hash_workers = 4
+download_python_builds = false
+"#;
+    let cfg: Config = toml::from_str(toml).expect("parse ok");
+    assert_eq!(cfg.runtime_threads, Some(12));
+    assert_eq!(cfg.http_timeout_secs, 120);
+    assert_eq!(cfg.hash_workers, 4);
+    assert!(!cfg.download_python_builds);
+}

@@ -5,8 +5,6 @@ use futures::{StreamExt, stream};
 use crate::downloader::{Downloadable, DownloadableItem};
 use crate::store::DownloadStore;
 
-const HASH_CONCURRENCY: usize = 8;
-
 struct RecordData {
     filename: String,
     package_name: String,
@@ -19,7 +17,9 @@ struct RecordData {
 pub async fn record_download_results(
     repo: &Path,
     result: &crate::downloader::DownloadResult,
+    hash_workers: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let hash_workers = hash_workers.max(1);
     let records_data = stream::iter(result.downloaded.iter())
         .map(|fi| {
             let dest = fi.dest_path(repo);
@@ -40,7 +40,7 @@ pub async fn record_download_results(
                 }
             }
         })
-        .buffer_unordered(HASH_CONCURRENCY)
+        .buffer_unordered(hash_workers)
         .collect::<Vec<_>>()
         .await;
 
@@ -49,7 +49,7 @@ pub async fn record_download_results(
 
     insert_records_batch(&store, &records_data);
 
-    record_skipped_files(&store, repo, &result.skipped).await;
+    record_skipped_files(&store, repo, &result.skipped, hash_workers).await;
 
     for (fi, err) in &result.failed {
         tracing::warn!(
@@ -66,6 +66,7 @@ async fn record_skipped_files(
     store: &DownloadStore,
     repo: &Path,
     skipped: &[DownloadableItem],
+    hash_workers: usize,
 ) {
     let missing = match store.filter_missing_files(skipped) {
         Ok(m) => m,
@@ -81,7 +82,7 @@ async fn record_skipped_files(
             let yanked = fi.yanked().map(String::from);
             async move { try_hash_file(dest, fi, yanked).await }
         })
-        .buffer_unordered(HASH_CONCURRENCY)
+        .buffer_unordered(hash_workers)
         .collect::<Vec<_>>()
         .await
         .into_iter()

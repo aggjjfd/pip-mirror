@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Features
+
+- 增量交付新增一键导出包：`make incremental-bundle` 生成带版本与时间戳的单文件 `.tar.zst`，内含载荷、校验和与部署说明
+- 新增并发与超时配置：`runtime_threads`、`http_timeout_secs`、`hash_workers`、`download_python_builds`
+- 修复 `sdist_workers` 在部分解析路径未生效的问题
+
 ## [1.3.0] - 2026-12-08
 
 ### Features

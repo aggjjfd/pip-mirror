@@ -264,6 +264,18 @@ sdist_workers = 2
 # 文件下载并发数
 download_workers = 8
 
+# 运行时工作线程数。不配置时按 -t / PIP_MIRROR_THREADS / min(CPU, 4) 取值
+# runtime_threads = 8
+
+# 单次 HTTP 请求超时（秒）
+http_timeout_secs = 300
+
+# 下载完成后计算哈希与写入索引的并发数
+hash_workers = 8
+
+# 是否同步 Python 解释器镜像
+download_python_builds = true
+
 # 每个包每侧保留的相邻版本数（0 = 不保留相邻版本）
 adjacent_versions_per_side = 2
 

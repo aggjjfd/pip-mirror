@@ -50,6 +50,8 @@ server_host = "0.0.0.0"
 server_port = 8080
 ```
 
+并发与超时全部可配：`runtime_threads`（运行时线程，`-t` 与 `PIP_MIRROR_THREADS` 优先级更高）、`resolve_workers`、`metadata_workers`、`sdist_workers`、`download_workers`、`hash_workers`、`http_timeout_secs`，以及 `download_python_builds`。未配置 `runtime_threads` 时回退到 `min(CPU, 4)`。
+
 说明：当前解释器镜像以 CPython 3.8-3.12 为主，默认不覆盖 3.13/3.14。`include_source = true` 时仅在无可用 wheel 且判定为纯 Python 回退条件满足时才会保留源码包；否则 warning 后跳过。
 
 `packages` 条目按 PEP 508 语法解析，支持 extras、版本约束与环境标记（marker）：
@@ -119,9 +121,11 @@ make release
 
 有新增时会生成 `incremental/incremental_*.tar.zst`；无新增则不产包。
 
+交付给内网时不要直接拷这个载荷，先用 `make incremental-bundle` 封装成单文件导出包，产物在 `dist/`。具体步骤见 `deploy/systemd/DEPLOYMENT.md` 的「增量更新（仅仓库数据）」。
+
 ## 4. 内网机导入增量包
 
-把增量包拷到内网机后执行：
+把导出包拷到内网机，按包内「增量说明」校验并解压后，导入内层载荷：
 
 ```bash
 ./target/x86_64-unknown-linux-musl/release/pip-mirror import-incremental \

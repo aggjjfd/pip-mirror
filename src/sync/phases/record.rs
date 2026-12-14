@@ -10,8 +10,9 @@ impl RecordPhase {
     pub async fn run(
         repo: &Path,
         result: &DownloadResult,
+        hash_workers: usize,
     ) -> Result<(), SyncError> {
-        record::record_download_results(repo, result).await?;
+        record::record_download_results(repo, result, hash_workers).await?;
         Ok(())
     }
 }

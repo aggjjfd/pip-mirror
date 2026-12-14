@@ -233,6 +233,7 @@ fn fixture_cache(base_url: &str) -> MetadataCache {
         test_client(),
         pip_mirror::config::MirrorSpec::Url(base_url.to_string()),
         8,
+        2,
     )
 }
 
@@ -501,6 +502,7 @@ async fn test_metadata_cache_fetch_json_error_does_not_leak_credentials() {
             "http://user:pass@127.0.0.1:1".to_string(),
         ),
         1,
+        1,
     );
     let err = cache
         .get_all_versions("demo")
@@ -555,6 +557,7 @@ async fn test_metadata_cache_json_error_does_not_leak_credentials() {
         pip_mirror::config::MirrorSpec::Url(format!(
             "http://user:pass@127.0.0.1:{port}"
         )),
+        1,
         1,
     );
     let err = cache

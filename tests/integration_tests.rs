@@ -85,6 +85,7 @@ async fn solve_exact_target(
         client,
         pip_mirror::config::MirrorSpec::Url(pypi_urls()[0].clone()),
         TEST_METADATA_WORKERS,
+        1,
     );
     let package = bare_name(package_ref);
     let extras = collect_pkg_refs(&[package_ref.to_string()])

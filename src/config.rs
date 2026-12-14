@@ -9,6 +9,9 @@ const DEFAULT_RESOLVE_WORKERS: usize = 8;
 const DEFAULT_METADATA_WORKERS: usize = 32;
 const DEFAULT_SDIST_WORKERS: usize = 2;
 const DEFAULT_DOWNLOAD_WORKERS: usize = 8;
+const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 300;
+const DEFAULT_HASH_WORKERS: usize = 8;
+const DEFAULT_DOWNLOAD_PYTHON_BUILDS: bool = true;
 const DEFAULT_TOP_VERSIONS_PER_PACKAGE: usize = 5;
 const DEFAULT_ADJACENT_VERSIONS_PER_SIDE: usize = 2;
 const DEFAULT_LINUX_MAX_GLIBC: &str = "2.39";
@@ -92,6 +95,19 @@ pub struct Config {
     pub sdist_workers: usize,
     #[serde(default = "default_download_workers")]
     pub download_workers: usize,
+    /// 运行时工作线程数。未配置时按 `-t` / `PIP_MIRROR_THREADS` /
+    /// `min(CPU, 4)` 的顺序取值。
+    #[serde(default)]
+    pub runtime_threads: Option<usize>,
+    /// 单次 HTTP 请求超时（秒）。
+    #[serde(default = "default_http_timeout_secs")]
+    pub http_timeout_secs: u64,
+    /// 下载完成后计算哈希与写入索引的并发数。
+    #[serde(default = "default_hash_workers")]
+    pub hash_workers: usize,
+    /// 是否同步 Python 解释器镜像。
+    #[serde(default = "default_download_python_builds")]
+    pub download_python_builds: bool,
     #[serde(default = "default_top_versions_per_package")]
     pub top_versions_per_package: usize,
     #[serde(default = "default_adjacent_versions_per_side")]
@@ -139,6 +155,15 @@ fn default_sdist_workers() -> usize {
 }
 fn default_download_workers() -> usize {
     DEFAULT_DOWNLOAD_WORKERS
+}
+fn default_http_timeout_secs() -> u64 {
+    DEFAULT_HTTP_TIMEOUT_SECS
+}
+fn default_hash_workers() -> usize {
+    DEFAULT_HASH_WORKERS
+}
+fn default_download_python_builds() -> bool {
+    DEFAULT_DOWNLOAD_PYTHON_BUILDS
 }
 fn default_top_versions_per_package() -> usize {
     DEFAULT_TOP_VERSIONS_PER_PACKAGE
@@ -282,6 +307,10 @@ impl Default for Config {
             metadata_workers: default_metadata_workers(),
             sdist_workers: default_sdist_workers(),
             download_workers: default_download_workers(),
+            runtime_threads: None,
+            http_timeout_secs: default_http_timeout_secs(),
+            hash_workers: default_hash_workers(),
+            download_python_builds: default_download_python_builds(),
             top_versions_per_package: default_top_versions_per_package(),
             adjacent_versions_per_side: default_adjacent_versions_per_side(),
             exclude_packages: vec![],

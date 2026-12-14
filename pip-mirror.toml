@@ -339,6 +339,8 @@ packages = [
     "vaex",
     "fastparquet",
     "statsmodels",
+    "pingouin",
+    "lifelines",
     "numba",
     "sympy",
     "ray",
@@ -453,16 +455,28 @@ index_url = "https://mirrors.ustc.edu.cn/pypi/simple"
 include_source = true
 
 # 依赖解析并发数（同时在跑的求解任务数，建议 <= CPU 核心数）
-resolve_workers = 4
+resolve_workers = 8
 
 # 元数据获取并发数（同时进行的 HTTP 请求数）
-metadata_workers = 8
+metadata_workers = 32
 
 # 源码包预取并发数（大文件，独立于元数据并发）
-sdist_workers = 2
+sdist_workers = 4
 
 # 文件下载并发数
-download_workers = 4
+download_workers = 8
+
+# 运行时工作线程数；不配置时按 -t / PIP_MIRROR_THREADS / min(CPU, 4) 取值
+runtime_threads = 16
+
+# 单次 HTTP 请求超时（秒）
+http_timeout_secs = 300
+
+# 下载完成后计算哈希与写入索引的并发数
+hash_workers = 8
+
+# 是否同步 Python 解释器镜像
+download_python_builds = true
 
 # 每个包每侧保留的相邻版本数（0 = 不保留相邻版本）
 adjacent_versions_per_side = 3

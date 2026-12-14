@@ -84,12 +84,13 @@ impl MetadataCache {
         client: HttpClient,
         primary: crate::config::MirrorSpec,
         metadata_workers: usize,
+        sdist_workers: usize,
     ) -> Self {
         Self {
             http: client,
             primary,
-            sem: tokio::sync::Semaphore::new(metadata_workers),
-            sdist_sem: tokio::sync::Semaphore::new(2),
+            sem: tokio::sync::Semaphore::new(metadata_workers.max(1)),
+            sdist_sem: tokio::sync::Semaphore::new(sdist_workers.max(1)),
             sdist_cache_dir: std::env::temp_dir()
                 .join("pip-mirror-sdist-cache"),
             package_index: DashMap::new(),

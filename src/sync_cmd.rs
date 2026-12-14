@@ -62,7 +62,7 @@ fn build_sync_client(
     config: &Config,
 ) -> Result<crate::http::HttpClient, Box<dyn std::error::Error>> {
     Ok(crate::http::HttpClient::builder()
-        .with_timeout(300)
+        .with_timeout(config.http_timeout_secs)
         .with_mirrors(config.effective_mirror_specs())?
         .build()?)
 }
@@ -92,7 +92,7 @@ async fn run_sync_pipeline(
         .from_lock(options.from_lock.clone())
         .lock_path(lock_path.to_path_buf())
         .clean_repository(clean_repository)
-        .download_python_builds(true)
+        .download_python_builds(config.download_python_builds)
         .run(Some(progress))
         .await
         .map_err(Into::into)

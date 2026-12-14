@@ -211,6 +211,7 @@ fn metadata_cache(base_url: &str) -> MetadataCache {
         test_client(),
         pip_mirror::config::MirrorSpec::Url(base_url.to_string()),
         8,
+        2,
     )
 }
 

@@ -173,6 +173,92 @@ sudo systemctl daemon-reload
 sudo systemctl start pip-mirror.service
 ```
 
+## 增量更新（仅仓库数据）
+
+只新增或更新 Python 包、不更换二进制和 systemd unit 时使用本节。更换二进制走「升级」一节。
+
+### 外网机：一键导出
+
+```bash
+make incremental-bundle
+```
+
+默认读取 `incremental/` 下最新的 `incremental_*.tar.zst`，也可以指定载荷：
+
+```bash
+python3 scripts/package_incremental.py --archive incremental/incremental_20261214_171500.tar.zst
+```
+
+产物在 `dist/`：
+
+```text
+pip-mirror-<版本>-incremental-<YYYYMMDD_HHMMSS>.tar.zst
+pip-mirror-<版本>-incremental-<YYYYMMDD_HHMMSS>.tar.zst.sha256
+```
+
+包内结构：
+
+```text
+pip-mirror-<版本>-incremental-<时间戳>/
+├── incremental_<时间戳>.tar.zst
+├── incremental_<时间戳>.tar.zst.sha256
+└── 增量说明-<版本>.md
+```
+
+导出包不含 `.env`、`data/`、`backups/`，顶层目录带应用名、版本和时间戳，可直接归档。
+
+### 内网机：校验与导入
+
+把外层包和它的 `.sha256` 放到 `/var/lib/pip-mirror/`，然后执行：
+
+```bash
+cd /var/lib/pip-mirror
+sha256sum -c pip-mirror-<版本>-incremental-<时间戳>.tar.zst.sha256
+sudo tar --zstd -xf pip-mirror-<版本>-incremental-<时间戳>.tar.zst
+cd pip-mirror-<版本>-incremental-<时间戳>/
+sha256sum -c incremental_<时间戳>.tar.zst.sha256
+```
+
+导入前备份当前 `.store.db`：
+
+```bash
+sudo cp -a /var/lib/pip-mirror/data/packages/.store.db \
+  /var/lib/pip-mirror/backups/store.db.bak.<时间戳>
+```
+
+执行导入：
+
+```bash
+sudo -u pipmirror /var/lib/pip-mirror/deploy/bin/pip-mirror import-incremental \
+  "$PWD/incremental_<时间戳>.tar.zst" -c /var/lib/pip-mirror/deploy/pip-mirror.toml
+```
+
+导入会自动重建索引，服务无需重启。验证新增包可见：
+
+```bash
+curl -fsS http://127.0.0.1:8080/simple/<新增包名>/ | head
+```
+
+端口以 `.env` 的 `PIP_MIRROR_PORT` 为准。
+
+### 回滚
+
+```bash
+sudo systemctl stop pip-mirror.service
+sudo cp -a /var/lib/pip-mirror/backups/store.db.bak.<时间戳> \
+  /var/lib/pip-mirror/data/packages/.store.db
+sudo chown 961:961 /var/lib/pip-mirror/data/packages/.store.db
+sudo systemctl start pip-mirror.service
+```
+
+新 wheel 会保留，索引仍可正常服务。需要完全回到导入前，按「恢复指定备份」还原 `data/`。
+
+### 基线约束
+
+- 增量包内的 `.store.db` 会覆盖内网现有文件，外网基线必须与内网同源；两边不要各自累积不同的增量。
+- `import-incremental --strict` 目前只打印日志，不做完整性校验，不要依赖。
+- 导入前确认 `data/` 剩余空间足够容纳新 wheel。
+
 ## 变更日志
 
 ### __VERSION__
@@ -181,6 +267,7 @@ sudo systemctl start pip-mirror.service
 - 无改名或废弃变量。
 - 交付物由 tar 包改为已解压目录，安装方式为 `cp -a`。
 - 使用 systemd 直接运行；不包含 Docker Compose、容器网络或有状态后端服务。
+- 新增「增量更新（仅仓库数据）」章节：外网 `make incremental-bundle` 导出单文件包，内网校验后导入。
 
 ## 运维
 
@@ -189,9 +276,4 @@ journalctl -u pip-mirror.service -n 100 --no-pager
 sudo systemctl restart pip-mirror.service
 ```
 
-日常增量包导入，服务无需重启：
-
-```bash
-cd /var/lib/pip-mirror/deploy
-sudo -u pipmirror ./bin/pip-mirror import-incremental ./incremental_YYYYMMDD_HHMMSS.tar.zst -c ./pip-mirror.toml
-```
+日常增量更新（校验、备份、导入、回滚）见「增量更新（仅仓库数据）」。服务无需重启。

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use tracing::info;
@@ -91,6 +91,20 @@ enum Command {
         #[arg(short = 'c', long)]
         config: Option<PathBuf>,
     },
+}
+
+impl Command {
+    fn config_path(&self) -> Option<&Path> {
+        match self {
+            Command::Sync { config, .. }
+            | Command::SyncFull { config, .. }
+            | Command::Serve { config, .. }
+            | Command::ImportIncremental { config, .. }
+            | Command::AccessLog { config, .. }
+            | Command::Pack { config } => config.as_deref(),
+            Command::Init { .. } => None,
+        }
+    }
 }
 
 async fn cmd_sync_d(
@@ -228,10 +242,12 @@ async fn try_pack(cmd: Command) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// 解析工作线程数：CLI 参数 > `PIP_MIRROR_THREADS` 环境变量 > 默认值。
-///
-/// 默认取 `min(CPU 核心数, 4)`，避免在同步时把机器压满。
-fn resolve_threads(cli_threads: Option<usize>) -> usize {
+/// 解析工作线程数：CLI 参数 > `PIP_MIRROR_THREADS` 环境变量 > 配置 >
+/// `min(CPU 核心数, 4)`。
+fn resolve_threads(
+    cli_threads: Option<usize>,
+    config_threads: Option<usize>,
+) -> usize {
     if let Some(n) = cli_threads.filter(|n| *n > 0) {
         return n;
     }
@@ -239,6 +255,9 @@ fn resolve_threads(cli_threads: Option<usize>) -> usize {
         && let Ok(n) = raw.trim().parse::<usize>()
         && n > 0
     {
+        return n;
+    }
+    if let Some(n) = config_threads.filter(|n| *n > 0) {
         return n;
     }
     let cpus = std::thread::available_parallelism()
@@ -251,7 +270,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     pip_mirror::logging::init(cli.verbose);
     let verbose = cli.verbose;
-    let threads = resolve_threads(cli.threads);
+    let config_threads = match &cli.command {
+        Command::Init { .. } => None,
+        _ => pip_mirror::config::Config::load(cli.command.config_path())
+            .ok()
+            .and_then(|config| config.runtime_threads),
+    };
+    let threads = resolve_threads(cli.threads, config_threads);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(threads)
         .enable_all()

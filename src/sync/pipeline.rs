@@ -201,7 +201,7 @@ impl SyncPipeline {
         .await?;
 
         if !self.dry_run {
-            RecordPhase::run(repo, &result).await?;
+            RecordPhase::run(repo, &result, self.config.hash_workers).await?;
             FinalizePhase::run(
                 repo,
                 &self.client,
