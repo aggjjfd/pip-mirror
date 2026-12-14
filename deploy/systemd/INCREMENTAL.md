@@ -65,3 +65,4 @@ sudo systemctl start pip-mirror.service
 - `import-incremental --strict` 目前只打印日志，不做完整性校验，不要依赖。
 - 增量包内的 `.store.db` 会覆盖内网现有文件。外网基线必须与内网同源，两边不要各自独立累积。
 - 导入前确认 `data/` 剩余空间足够容纳新 wheel。
+- 本包不含 `python-builds/`，解释器镜像更新需要走全量部署。
