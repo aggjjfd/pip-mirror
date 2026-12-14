@@ -10,7 +10,10 @@ venv/
 env/
 
 # Downloaded packages (not source code)
-packages/
+# 目录整体忽略，但增量基线 .store.db 必须跟踪。
+# 以后为省空间删 packages/ 时，绝不能连 .store.db 一起删。
+packages/*
+!packages/.store.db
 incremental/
 .sdist-cache/
 mirror.tar.gz
