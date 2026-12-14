@@ -167,6 +167,7 @@ cd /root/pip-mirror
 sha256sum -c pip-mirror-__VERSION__.tar.zst.sha256
 sudo tar --zstd -xf pip-mirror-__VERSION__.tar.zst
 sudo cp -a pip-mirror-__VERSION__/deploy/. /root/pip-mirror/deploy/
+sudo chown -R 961:961 /root/pip-mirror/deploy
 sudo install -m 644 /root/pip-mirror/deploy/pip-mirror.service /etc/systemd/system/pip-mirror.service
 sudo systemctl daemon-reload
 ```
@@ -283,6 +284,7 @@ sudo systemctl stop pip-mirror.service
 ```bash
 cd /root/pip-mirror/pip-mirror-<版本>
 sudo cp -a deploy/. /root/pip-mirror/deploy/
+sudo chown -R 961:961 /root/pip-mirror/deploy
 sudo install -m 644 /root/pip-mirror/deploy/pip-mirror.service /etc/systemd/system/pip-mirror.service
 sudo systemctl daemon-reload
 ```

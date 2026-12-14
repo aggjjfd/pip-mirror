@@ -35,6 +35,7 @@ sudo systemctl stop pip-mirror.service
 ```bash
 cd /root/pip-mirror/pip-mirror-__VERSION__
 sudo cp -a deploy/. /root/pip-mirror/deploy/
+sudo chown -R 961:961 /root/pip-mirror/deploy
 sudo install -m 644 /root/pip-mirror/deploy/pip-mirror.service /etc/systemd/system/pip-mirror.service
 sudo systemctl daemon-reload
 ```
